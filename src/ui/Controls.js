@@ -16,7 +16,8 @@ export const KEY_ACTIONS = Object.freeze({
   KeyC: 'camera',
   KeyP: 'pause',
   KeyR: 'reset',
-  KeyV: 'cone',
+  KeyV: 'sensors',
+  KeyL: 'toggleAuto',
 })
 
 const MODIFIER_KEYS = new Set(['MetaLeft', 'MetaRight', 'ControlLeft', 'ControlRight'])

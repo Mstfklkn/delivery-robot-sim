@@ -43,8 +43,8 @@ describe('RobotModel', () => {
 
   it('places the LDR detection spots on the ground under the sensors', () => {
     const spot = model.parts.ldrSpotLeft.position
-    expect(spot.x).toBeCloseTo(ROBOT_DIMENSIONS.ldrForwardOffset)
-    expect(spot.z).toBeCloseTo(-ROBOT_DIMENSIONS.ldrLateralOffset) // left = -Z
+    expect(spot.x).toBeCloseTo(DEFAULT_CONFIG.ldrForwardOffset)
+    expect(spot.z).toBeCloseTo(-DEFAULT_CONFIG.ldrLeftOffset) // left = -Z
     expect(spot.y).toBeLessThan(0.005)
   })
 
@@ -92,5 +92,32 @@ describe('RobotModel visual helpers', () => {
     const m = new RobotModel(mergeConfig(DEFAULT_CONFIG, { wheelRadius: 0.043 }))
     expect(m.parts.chassis.position.y).toBeCloseTo(0.01)
     expect(m.parts.wheelLeft.position.y).toBeCloseTo(0.043)
+  })
+})
+
+describe('RobotModel ↔ LDR sensor consistency', () => {
+  it('draws each LDR spot exactly where the virtual sensor samples, for any pose and offsets', async () => {
+    const { sensorWorldPosition } = await import('../../src/sensors/LDR.js')
+    const config = mergeConfig(DEFAULT_CONFIG, { ldrLeftOffset: 0.017, ldrRightOffset: 0.012, ldrForwardOffset: 0.11 })
+    const robot = new Robot(config, { x: 0.7, y: -0.4, theta: 2.1 })
+    const m = new RobotModel(DEFAULT_CONFIG)
+    m.sync(robot) // picks up the new config
+    m.root.updateMatrixWorld(true)
+    const left = new THREE.Vector3().setFromMatrixPosition(m.parts.ldrSpotLeft.matrixWorld)
+    const right = new THREE.Vector3().setFromMatrixPosition(m.parts.ldrSpotRight.matrixWorld)
+    const expectLeft = sensorWorldPosition(robot.pose, config.ldrForwardOffset, config.ldrLeftOffset)
+    const expectRight = sensorWorldPosition(robot.pose, config.ldrForwardOffset, -config.ldrRightOffset)
+    expect(left.x).toBeCloseTo(expectLeft.x, 9)
+    expect(-left.z).toBeCloseTo(expectLeft.y, 9)
+    expect(right.x).toBeCloseTo(expectRight.x, 9)
+    expect(-right.z).toBeCloseTo(expectRight.y, 9)
+  })
+
+  it('toggles all sensor visualisation together', () => {
+    const m = new RobotModel(DEFAULT_CONFIG)
+    m.setSensorVisualsVisible(false)
+    expect(m.sensorVisualsVisible).toBe(false)
+    expect(m.parts.ldrSpotLeft.visible).toBe(false)
+    expect(m.parts.ultrasonicCone.visible).toBe(false)
   })
 })

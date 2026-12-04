@@ -1,27 +1,33 @@
 /**
- * Application entry point: wires physics, rendering, input and UI together.
+ * Application entry point: wires physics, sensing, control, rendering and UI together.
  *
- * Data flow per animation frame:
- *   keyboard ─▶ (step hook) manual controller ─▶ motor PWM ─▶ Robot.update (fixed 120 Hz)
- *   Robot state ─▶ RobotModel.sync ─▶ render       Robot state ─▶ Telemetry ─▶ Dashboard (10 Hz)
+ * Per fixed 120 Hz step (Simulation hooks, in this order):
+ *   1. LineFollowingSystem — samples the LDRs every sensorSampleIntervalMs, runs the marker
+ *      detector and (in AUTO) the line follower → ControlArbiter
+ *   2. Manual teleoperation (keyboard) → ControlArbiter (only accepted in MANUAL)
+ *   3. Robot.update — motors + differential-drive kinematics
+ * Per animation frame: RobotModel.sync → render; Telemetry → Dashboard at 10 Hz.
  */
 import './styles.css'
-import { DEFAULT_CONFIG, DEFAULT_START_POSE, SIMULATION } from './utils/Constants.js'
+import { DEFAULT_CONFIG, SIMULATION, mergeConfig } from './utils/Constants.js'
 import { Logger, LOG_CATEGORIES as CAT } from './utils/Logger.js'
 import { Robot } from './robot/Robot.js'
 import { RobotModel } from './robot/RobotModel.js'
+import { ControlArbiter, CONTROL_MODES } from './robot/ControlArbiter.js'
 import { computeManualCommand, manualSettingsFromConfig } from './robot/RobotController.js'
 import { Simulation } from './simulation/Simulation.js'
+import { LineFollowingSystem } from './simulation/LineFollowingSystem.js'
 import { Warehouse } from './environment/Warehouse.js'
+import { buildTrack } from './environment/TrackGeometry.js'
+import { TrackMesh } from './environment/TrackMesh.js'
+import { DEFAULT_ROUTE } from './environment/routes.js'
 import { SceneRenderer } from './render/SceneRenderer.js'
+import { statusLedColor, ldrSpotColor } from './render/indicators.js'
 import { KeyboardControls } from './ui/Controls.js'
 import { Dashboard } from './ui/Dashboard.js'
 import { createTelemetrySnapshot } from './ui/Telemetry.js'
 
-const LED_COLORS = Object.freeze({ idle: 0x2979ff, moving: 0x00e676, paused: 0xffb300 })
-// Which source owns the motors. Only MANUAL exists in Phase 1; the safety supervisor
-// (Phase 3) and state machine (Phase 5) add AUTO and HARDWARE behind one arbitration point.
-const CONTROL_MODE = 'MANUAL'
+const PARAM_LOG_DELAY_MS = 500
 
 function describeInput({ forward, turn }) {
   if (forward === 0 && turn === 0) return 'stop'
@@ -41,85 +47,166 @@ function showFatal(error) {
   overlay.hidden = false
 }
 
-function createApp() {
-  const config = DEFAULT_CONFIG
-  const logger = new Logger()
-  const robot = new Robot(config, DEFAULT_START_POSE)
+/** Headless simulation objects (no DOM). */
+function createWorld() {
+  const track = buildTrack(DEFAULT_ROUTE)
+  const startPose = track.stationPose('start')
+  const robot = new Robot(DEFAULT_CONFIG, startPose)
   const sim = new Simulation({ robot })
-  logger.setClock(() => sim.simTime)
+  const logger = new Logger({ clock: () => sim.simTime })
+  const arbiter = new ControlArbiter(robot.motors)
+  const line = new LineFollowingSystem({ robot, track, arbiter, logger })
+  sim.addStepHook(line.step) // sensors + autonomous control run before manual input
+  arbiter.onModeChange(({ from, to, reason }) => logger.info(CAT.STATE, `Control mode ${from} → ${to} (${reason})`))
+  return { track, startPose, robot, sim, logger, arbiter, line }
+}
 
-  const view = new SceneRenderer(document.getElementById('viewport'))
-  const warehouse = new Warehouse()
-  const model = new RobotModel(config)
-  view.scene.add(warehouse.root, model.root)
-
-  const commands = {
-    pause: () => {
-      if (sim.paused) sim.resume()
-      else sim.pause()
-      logger.info(CAT.SYSTEM, sim.paused ? 'Simulation paused' : 'Simulation resumed')
-    },
-    reset: () => {
-      keyboard.releaseAll()
-      robot.resetPose(DEFAULT_START_POSE)
-      logger.info(CAT.SYSTEM, 'Robot reset to start pose')
-    },
-    stop: () => {
-      // Releasing the keys latches the stop: auto-repeat never re-adds a key, so driving
-      // resumes only after a fresh key press
-      keyboard.releaseAll()
-      robot.motors.stop()
-      logger.info(CAT.MOTION, 'Manual stop: motor PWM set to 0 (press a drive key to continue)')
-    },
-    gripper: () => {
-      robot.gripper.toggle()
-      const closing = robot.gripper.isCommandedClosed
-      logger.info(CAT.GRIPPER, `Gripper ${closing ? 'closing' : 'opening'} → ${robot.gripper.servo.target}°`)
-    },
-    camera: () => dashboard.setCameraMode(view.cycleCameraMode()),
-    cone: () => model.setConeVisible(!model.parts.ultrasonicCone.visible),
-    clearLog: () => {
-      logger.clear()
-      dashboard.clearLog()
-    },
-  }
-  const runCommand = (name) => {
-    const command = commands[name]
-    if (!command) throw new Error(`Unknown command "${name}"`)
-    command()
-  }
-
-  const dashboard = new Dashboard(
-    { panel: document.getElementById('panel'), topbar: document.getElementById('topbar') },
-    { onCommand: runCommand },
-  )
-  logger.subscribe((entry) => dashboard.appendLog(entry))
-  const keyboard = new KeyboardControls(window, { onAction: runCommand })
-
-  // Manual teleoperation, sampled once per fixed physics step
+/** Manual teleoperation hook: only effective while MANUAL owns the motors. */
+function attachManualControl({ sim, robot, arbiter, logger }, keyboard) {
   let lastInput = 'stop'
+  let warnedIgnored = false
   sim.addStepHook(() => {
-    if (CONTROL_MODE !== 'MANUAL') return
     const input = keyboard.getManualInput()
+    if (arbiter.mode !== CONTROL_MODES.MANUAL) {
+      if (keyboard.isDriving && !warnedIgnored) {
+        logger.warn(CAT.SAFETY, 'Manual drive ignored: AUTO mode owns the motors (press Space or L to take over)')
+      }
+      warnedIgnored = keyboard.isDriving
+      return
+    }
+    warnedIgnored = false
     const { left, right } = computeManualCommand(input, manualSettingsFromConfig(robot.config))
-    robot.motors.setCommands(left, right)
+    arbiter.submit(CONTROL_MODES.MANUAL, left, right)
     const description = describeInput(input)
     if (description !== lastInput) {
       logger.debug(CAT.MOTION, `Manual drive: ${description} (L ${left}, R ${right})`)
       lastInput = description
     }
   })
+}
 
-  logger.info(CAT.SYSTEM, 'Simulation ready — drive with W/A/S/D or the arrow keys')
-  return { robot, sim, view, model, dashboard, keyboard, logger }
+function createCommands(world, ui) {
+  const { robot, sim, logger, arbiter, line, startPose } = world
+  const isAuto = () => arbiter.mode === CONTROL_MODES.AUTO
+  return {
+    autoOn: () => {
+      ui.keyboard.releaseAll()
+      line.enable()
+    },
+    autoOff: () => line.disable('operator'),
+    toggleAuto: () => {
+      if (isAuto()) {
+        line.disable('operator (L)')
+        return
+      }
+      ui.keyboard.releaseAll()
+      line.enable()
+    },
+    pause: () => {
+      if (sim.paused) sim.resume()
+      else sim.pause()
+      logger.info(CAT.SYSTEM, sim.paused ? 'Simulation paused' : 'Simulation resumed')
+    },
+    reset: () => {
+      ui.keyboard.releaseAll()
+      line.disable('reset')
+      line.reset()
+      robot.resetPose(startPose)
+      ui.model.sync(robot)
+      ui.view.jumpTo(ui.model.root)
+      logger.info(CAT.SYSTEM, 'Robot reset to the start station')
+    },
+    stop: () => {
+      // Space always stops. In AUTO it also hands control back to MANUAL. Releasing the
+      // keys latches the stop: driving resumes only after a fresh key press.
+      ui.keyboard.releaseAll()
+      if (isAuto()) line.disable('operator stop (Space)')
+      arbiter.stop('operator stop')
+      logger.info(CAT.MOTION, 'Stop: motor PWM set to 0')
+    },
+    gripper: () => {
+      robot.gripper.toggle()
+      const closing = robot.gripper.isCommandedClosed
+      logger.info(CAT.GRIPPER, `Gripper ${closing ? 'closing' : 'opening'} → ${robot.gripper.servo.target}°`)
+    },
+    camera: () => ui.dashboard.setCameraMode(ui.view.cycleCameraMode()),
+    sensors: () => ui.model.setSensorVisualsVisible(!ui.model.sensorVisualsVisible),
+    clearLog: () => {
+      logger.clear()
+      ui.dashboard.clearLog()
+    },
+  }
+}
+
+/** Validated parameter updates from the dashboard sliders. */
+function createParamHandler({ robot, logger }, ui) {
+  const pendingLogs = new Map()
+  return (key, value) => {
+    try {
+      robot.applyConfig(mergeConfig(robot.config, { [key]: value }))
+      ui.dashboard.showParamError('')
+      clearTimeout(pendingLogs.get(key))
+      pendingLogs.set(key, setTimeout(() => logger.info(CAT.SYSTEM, `Parameter ${key} = ${robot.config[key]}`), PARAM_LOG_DELAY_MS))
+    } catch (error) {
+      ui.dashboard.showParamError(error.message)
+      ui.dashboard.setParams(robot.config) // snap the slider back to the valid value
+    }
+  }
+}
+
+function createApp() {
+  const world = createWorld()
+  const { robot, logger, line, track } = world
+
+  const view = new SceneRenderer(document.getElementById('viewport'))
+  const model = new RobotModel(robot.config)
+  view.scene.add(new Warehouse().root, new TrackMesh(track).root, model.root)
+  model.sync(robot)
+  view.jumpTo(model.root)
+
+  const ui = { view, model, keyboard: null, dashboard: null }
+  const commands = createCommands(world, ui)
+  const runCommand = (name) => {
+    const command = commands[name]
+    if (!command) throw new Error(`Unknown command "${name}"`)
+    command()
+  }
+  ui.dashboard = new Dashboard(
+    {
+      panel: document.getElementById('panel'),
+      topbar: document.getElementById('topbar'),
+      overlay: document.getElementById('viewport'),
+    },
+    {
+      onCommand: runCommand,
+      onParam: createParamHandler(world, ui),
+      onControllerMode: (mode) => line.setControllerMode(mode),
+    },
+  )
+  ui.dashboard.setParams(robot.config)
+  logger.subscribe((entry) => ui.dashboard.appendLog(entry))
+  ui.keyboard = new KeyboardControls(window, { onAction: runCommand })
+  attachManualControl(world, ui.keyboard)
+
+  logger.info(CAT.SYSTEM, `Route "${DEFAULT_ROUTE.name}" loaded — press L or "Start line following"`)
+  return { ...world, ...ui }
 }
 
 function startLoop(app) {
-  const { robot, sim, view, model, dashboard } = app
+  const { robot, sim, view, model, dashboard, arbiter, line } = app
   let last = performance.now()
   let lastUi = 0
   let fps = 60
-  let ledColor = null
+  const shown = { led: null, left: null, right: null }
+
+  const updateIndicators = () => {
+    const led = statusLedColor({ paused: sim.paused, mode: arbiter.mode, followerStatus: line.follower.status, moving: robot.isMoving })
+    if (led !== shown.led) model.setStatusLed((shown.led = led))
+    for (const side of ['left', 'right']) {
+      const color = ldrSpotColor(line.latest?.[side], robot.config.linePresenceLevel)
+      if (color !== shown[side]) model.setLdrSpotColor(side, (shown[side] = color))
+    }
+  }
 
   const frame = (now) => {
     try {
@@ -130,18 +217,12 @@ function startLoop(app) {
 
       sim.advance(frameDt)
       model.sync(robot)
-
-      const led = sim.paused ? LED_COLORS.paused : robot.isMoving ? LED_COLORS.moving : LED_COLORS.idle
-      if (led !== ledColor) {
-        model.setStatusLed(led)
-        ledColor = led
-      }
-
+      updateIndicators()
       view.updateCamera(model.root, frameDt)
       view.render()
 
       if (now - lastUi >= SIMULATION.telemetryIntervalMs) {
-        dashboard.update(createTelemetrySnapshot({ robot, sim, mode: CONTROL_MODE, fps }))
+        dashboard.update(createTelemetrySnapshot({ robot, sim, mode: arbiter.mode, fps, line }))
         lastUi = now
       }
       requestAnimationFrame(frame)
@@ -156,7 +237,7 @@ try {
   const app = createApp()
   startLoop(app)
   if (import.meta.env.DEV) {
-    // Debug/test handle (used by the Playwright smoke tests); not included in production builds
+    // Debug/test handle (used by the Playwright tests); not included in production builds
     window.__adr = app
   }
 } catch (error) {

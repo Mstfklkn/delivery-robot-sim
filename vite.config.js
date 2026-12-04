@@ -10,7 +10,10 @@ export default defineConfig({
       provider: 'v8',
       include: ['src/**/*.js'],
       // Browser-only bootstrap/rendering code is covered by the Playwright smoke test instead
-      exclude: ['src/main.js', 'src/render/SceneRenderer.js', 'src/ui/Dashboard.js', 'src/environment/textures.js'],
+      exclude: [
+        'src/main.js', 'src/render/SceneRenderer.js', 'src/ui/Dashboard.js', 'src/ui/ParameterPanel.js',
+        'src/environment/textures.js',
+      ],
       thresholds: { lines: 80, functions: 80, branches: 80, statements: 80 },
     },
   },

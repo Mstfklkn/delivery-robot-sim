@@ -41,10 +41,17 @@ export function computeManualCommand({ forward, turn }, { drivePwm, turnPwm, piv
   if (forward === 0) {
     return { left: clampPwm(-turn * pivotPwm), right: clampPwm(turn * pivotPwm) }
   }
-  const base = forward * drivePwm
-  const left = base - turn * turnPwm
-  const right = base + turn * turnPwm
-  // If one wheel saturates, shift both toward zero so the steering differential is kept
+  return mixDifferential(forward * drivePwm, turn * turnPwm)
+}
+
+/**
+ * Differential mix: left = base - steer, right = base + steer (steer > 0 turns left/CCW).
+ * If a wheel would exceed the PWM range, both are shifted toward zero so the steering
+ * differential (and therefore the turn rate) is preserved. Shared by all controllers.
+ */
+export function mixDifferential(base, steer) {
+  const left = base - steer
+  const right = base + steer
   const excess = Math.max(0, Math.max(Math.abs(left), Math.abs(right)) - PWM_MAX)
   const shift = Math.sign(base) * excess
   return { left: clampPwm(left - shift), right: clampPwm(right - shift) }

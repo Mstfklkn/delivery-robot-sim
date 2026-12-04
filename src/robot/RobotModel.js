@@ -12,7 +12,7 @@
  *   └─ ldr-spot-left / ldr-spot-right  ← ground detection points
  */
 import * as THREE from 'three'
-import { ROBOT_DIMENSIONS as D, PARAM_SCHEMA } from '../utils/Constants.js'
+import { ROBOT_DIMENSIONS as D, PARAM_SCHEMA, LDR_MODEL } from '../utils/Constants.js'
 import { applyPose } from '../render/coords.js'
 import {
   createRobotMaterials, boxMesh, cylinderMesh, mesh, roundedPlateGeometry, buildWheel, buildTTMotor,
@@ -96,14 +96,13 @@ export class RobotModel {
     const m = this.materials
     const chassis = this.parts.chassis
 
-    // Line-sensor bar hanging under the front of the lower deck
+    // Line-sensor bar hanging under the front of the lower deck (x set in applyConfig)
     const barHeight = DECK_BOTTOM - D.ldrHeight - 0.007
-    chassis.add(boxMesh([0.008, barHeight, 0.064], m.blackPlastic,
-      [D.ldrForwardOffset, DECK_BOTTOM - barHeight / 2, 0], 'ldr-bar'))
+    const bar = boxMesh([0.008, barHeight, 0.064], m.blackPlastic, [0, DECK_BOTTOM - barHeight / 2, 0], 'ldr-bar')
+    chassis.add(bar)
+    this.parts.ldrBar = bar
     for (const side of ['left', 'right']) {
-      const z = side === 'left' ? -D.ldrLateralOffset : D.ldrLateralOffset
-      const module = buildLdrModule(m, side)
-      module.position.set(D.ldrForwardOffset, D.ldrHeight, z)
+      const module = buildLdrModule(m, side) // positioned from config in applyConfig()
       chassis.add(module)
 
       // Ground detection point: where the sensor samples the floor
@@ -113,10 +112,11 @@ export class RobotModel {
         color: LDR_SPOT_COLOR, transparent: true, opacity: 0.9, depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: -2,
       })
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(0.004, 20).rotateX(-Math.PI / 2), spotMaterial)
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.0055, 0.0072, 24).rotateX(-Math.PI / 2), spotMaterial)
+      // Centre dot + outline of the exact area the virtual LDR averages (LDR_MODEL.spotRadius)
+      const r = LDR_MODEL.spotRadius
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(r * 0.3, 16).rotateX(-Math.PI / 2), spotMaterial)
+      const ring = new THREE.Mesh(new THREE.RingGeometry(r * 0.82, r, 32).rotateX(-Math.PI / 2), spotMaterial)
       spot.add(disc, ring)
-      spot.position.set(D.ldrForwardOffset, 0.0012, z)
       spot.userData.material = spotMaterial
       this.root.add(spot)
       this.parts[`ldr${side === 'left' ? 'Left' : 'Right'}`] = module
@@ -262,8 +262,31 @@ export class RobotModel {
       shaft.position.set(0, 0, -sign * (D.wheelWidth / 2 + shaftLength / 2))
     }
     this.parts.chassis.position.y = radius - DEFAULT_WHEEL_RADIUS
+    this.placeLineSensors(config)
     const range = config.ultrasonicRangeCm / 100
     this.parts.ultrasonicCone.scale.set(range, range, range)
+  }
+
+  /** Positions LDR modules and their ground spots from the configured mounting offsets. */
+  placeLineSensors(config) {
+    const f = config.ldrForwardOffset
+    this.parts.ldrBar.position.x = f
+    // Physics "left" (+lateral) is local -Z
+    this.parts.ldrLeft.position.set(f, D.ldrHeight, -config.ldrLeftOffset)
+    this.parts.ldrRight.position.set(f, D.ldrHeight, config.ldrRightOffset)
+    this.parts.ldrSpotLeft.position.set(f, 0.0012, -config.ldrLeftOffset)
+    this.parts.ldrSpotRight.position.set(f, 0.0012, config.ldrRightOffset)
+  }
+
+  /** Shows/hides all sensor visualisation (LDR spots and ultrasonic cone). */
+  setSensorVisualsVisible(visible) {
+    this.parts.ldrSpotLeft.visible = visible
+    this.parts.ldrSpotRight.visible = visible
+    this.parts.ultrasonicCone.visible = visible
+  }
+
+  get sensorVisualsVisible() {
+    return this.parts.ultrasonicCone.visible
   }
 
   /** Copies the robot's current physical state onto the meshes. */
