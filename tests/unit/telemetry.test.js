@@ -40,3 +40,43 @@ describe('createTelemetrySnapshot', () => {
     expect(createTelemetrySnapshot({ robot, sim, mode: 'MANUAL' }).gripper.state).toBe('CLOSING')
   })
 })
+
+describe('createTelemetrySnapshot with line following', () => {
+  it('includes LDR readings, line status, controller error and marker state', async () => {
+    const { buildTrack } = await import('../../src/environment/TrackGeometry.js')
+    const { ControlArbiter } = await import('../../src/robot/ControlArbiter.js')
+    const { LineFollowingSystem } = await import('../../src/simulation/LineFollowingSystem.js')
+    const { Logger } = await import('../../src/utils/Logger.js')
+    const track = buildTrack({
+      lineWidth: 0.02,
+      paths: [{ id: 'p', start: { x: 0, y: 0, theta: 0 }, commands: [{ type: 'straight', length: 2 }] }],
+    })
+    const robot = new Robot(DEFAULT_CONFIG, { x: 0.05, y: 0, theta: 0 })
+    const sim = new Simulation({ robot })
+    const arbiter = new ControlArbiter(robot.motors)
+    const line = new LineFollowingSystem({ robot, track, arbiter, logger: new Logger() })
+    sim.addStepHook(line.step)
+
+    const before = createTelemetrySnapshot({ robot, sim, mode: arbiter.mode, line })
+    expect(before.line.left).toBeNull() // nothing sampled yet
+
+    line.enable('PID')
+    sim.advance(0.1)
+    const t = createTelemetrySnapshot({ robot, sim, mode: arbiter.mode, line })
+    expect(t.mode).toBe('AUTO')
+    expect(t.line.left.raw).toBeGreaterThan(0)
+    expect(t.line.right.raw).toBeLessThanOrEqual(1023)
+    expect(t.line.threshold).toBe(500)
+    expect(t.line.lineDetected).toBe(true)
+    expect(t.line.status).toBe('FOLLOWING')
+    expect(t.line.controllerMode).toBe('PID')
+    expect(t.line.error).toBeCloseTo(0)
+    expect(t.line.marker).toEqual({ state: 'IDLE', progressMs: 0, dwellMs: 600, count: 0 })
+  })
+
+  it('omits line data when no line system is given (Phase 1 compatibility)', () => {
+    const robot = new Robot(DEFAULT_CONFIG, { x: 0, y: 0, theta: 0 })
+    const t = createTelemetrySnapshot({ robot, sim: new Simulation({ robot }), mode: 'MANUAL' })
+    expect(t.line).toBeNull()
+  })
+})

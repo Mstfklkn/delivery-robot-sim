@@ -17,6 +17,7 @@ const BACKGROUND = 0x161b22
 const CHASE_DISTANCE = 0.75
 const CHASE_HEIGHT = 0.42
 const FOLLOW_SMOOTHING = 6 // 1/s, exponential smoothing rate for camera motion
+const DEFAULT_CAMERA_OFFSET = Object.freeze({ x: 0.42, y: 0.3, z: 0.55 })
 
 export class SceneRenderer {
   constructor(container) {
@@ -35,7 +36,7 @@ export class SceneRenderer {
     this.scene.fog = new THREE.Fog(BACKGROUND, 16, 38)
 
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.01, 120)
-    this.camera.position.set(0.42, 0.3, 0.55)
+    this.camera.position.set(DEFAULT_CAMERA_OFFSET.x, DEFAULT_CAMERA_OFFSET.y, DEFAULT_CAMERA_OFFSET.z)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.08
@@ -76,6 +77,14 @@ export class SceneRenderer {
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
+  }
+
+  /** Snaps the orbit target to the robot and places the camera at the default viewing offset. */
+  jumpTo(robotRoot) {
+    const p = robotRoot.position
+    this.controls.target.set(p.x, 0.05, p.z)
+    this.camera.position.set(p.x + DEFAULT_CAMERA_OFFSET.x, DEFAULT_CAMERA_OFFSET.y, p.z + DEFAULT_CAMERA_OFFSET.z)
+    this.controls.update()
   }
 
   /** Cycles to the next camera mode and returns its name. */

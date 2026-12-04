@@ -51,3 +51,11 @@ describe('cross-field validation', () => {
     expect(() => mergeConfig(DEFAULT_CONFIG, { gripperOpenDeg: 100 })).toThrow(/gripper/)
   })
 })
+
+describe('LDR offset ranges (review)', () => {
+  it('keeps the sensors straddling a 20 mm line: offsets between 10 and 18 mm', () => {
+    expect(() => validateParam('ldrLeftOffset', 0.02)).toThrow(/range/)
+    expect(() => validateParam('ldrRightOffset', 0.009)).toThrow(/range/)
+    expect(validateParam('ldrLeftOffset', 0.018)).toBe(0.018)
+  })
+})

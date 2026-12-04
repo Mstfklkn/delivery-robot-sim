@@ -1,84 +1,33 @@
 /**
- * Engineering dashboard (Phase 1 subset: robot status, motors, gripper, controls, event log).
- * Sensor, mission and parameter panels are added in later phases.
+ * Engineering dashboard: robot status, line following, LDR sensors, motors, gripper,
+ * parameters, manual controls and the event log.
  *
- * The dashboard is a pure view: it renders telemetry snapshots and forwards button presses
- * as named commands. All text from the simulation is written via textContent.
+ * The dashboard is a pure view: it renders telemetry snapshots and forwards user input as
+ * named commands / parameter changes. All text from the simulation is written via
+ * textContent; the only innerHTML is the static markup in panels.js.
  */
 import { formatNumber, formatSigned, formatSimTime } from './format.js'
+import { PANEL_HTML } from './panels.js'
+import { ParameterPanel } from './ParameterPanel.js'
 
 const MAX_LOG_ROWS = 200
+const ADC_MAX = 1023
 
-const PANEL_HTML = `
-  <section class="card">
-    <h2 class="card__title">Robot status</h2>
-    <dl class="kv">
-      <dt>Mode</dt><dd><span class="chip" data-bind="mode">—</span></dd>
-      <dt>Position x / y</dt><dd><span data-bind="x">—</span> / <span data-bind="y">—</span> m</dd>
-      <dt>Heading</dt><dd><span data-bind="heading">—</span>°</dd>
-      <dt>Linear velocity</dt><dd><span data-bind="v">—</span> m/s</dd>
-      <dt>Angular velocity</dt><dd><span data-bind="omega">—</span> °/s</dd>
-      <dt>Odometer</dt><dd><span data-bind="odometer">—</span> m</dd>
-    </dl>
-  </section>
-
-  <section class="card">
-    <h2 class="card__title">Drive motors <small>L293D · EN1 D3 / EN2 D11</small></h2>
-    ${['left', 'right'].map((side) => `
-      <div class="motor">
-        <div class="motor__head">
-          <span class="motor__name">${side === 'left' ? 'Left' : 'Right'}</span>
-          <span class="mono"><span data-bind="${side}Pwm">0</span> PWM</span>
-        </div>
-        <div class="bar bar--bipolar"><div class="bar__fill" data-bind="${side}Bar"></div></div>
-        <div class="motor__foot mono">
-          <span><span data-bind="${side}Speed">0.000</span> m/s</span>
-          <span><span data-bind="${side}Rpm">0</span> rpm</span>
-        </div>
-      </div>`).join('')}
-  </section>
-
-  <section class="card">
-    <h2 class="card__title">Gripper <small>Servo D8</small></h2>
-    <dl class="kv">
-      <dt>Servo angle</dt><dd><span data-bind="servoAngle">—</span>° → <span data-bind="servoTarget">—</span>°</dd>
-      <dt>State</dt><dd><span class="chip" data-bind="gripperState">—</span></dd>
-    </dl>
-  </section>
-
-  <section class="card">
-    <h2 class="card__title">Controls</h2>
-    <div class="btn-row">
-      <button class="btn" data-command="pause" data-bind="pauseBtn">Pause</button>
-      <button class="btn" data-command="reset">Reset</button>
-      <button class="btn" data-command="gripper">Gripper</button>
-      <button class="btn" data-command="camera">Camera: <span data-bind="cameraMode">follow</span></button>
-      <button class="btn" data-command="cone">Sensor cone</button>
-    </div>
-    <table class="keys">
-      <tr><td><kbd>W</kbd><kbd>↑</kbd></td><td>Forward</td><td><kbd>S</kbd><kbd>↓</kbd></td><td>Reverse</td></tr>
-      <tr><td><kbd>A</kbd><kbd>←</kbd></td><td>Turn left</td><td><kbd>D</kbd><kbd>→</kbd></td><td>Turn right</td></tr>
-      <tr><td><kbd>Space</kbd></td><td>Stop</td><td><kbd>G</kbd></td><td>Gripper</td></tr>
-      <tr><td><kbd>P</kbd></td><td>Pause</td><td><kbd>R</kbd></td><td>Reset</td></tr>
-      <tr><td><kbd>C</kbd></td><td>Camera</td><td><kbd>V</kbd></td><td>Cone</td></tr>
-    </table>
-  </section>
-
-  <section class="card card--grow">
-    <h2 class="card__title">Event log <button class="link" data-command="clearLog">clear</button></h2>
-    <ol class="log" data-bind="log"></ol>
-  </section>
-`
+const STATUS_TONE = Object.freeze({
+  FOLLOWING: 'ok', SEARCHING: 'warn', AT_MARKER: 'accent', FAILED: 'danger', DISABLED: 'muted',
+  AUTO: 'ok', MANUAL: 'accent',
+})
 
 export class Dashboard {
   /**
-   * @param {{panel: HTMLElement, topbar: HTMLElement}} roots
-   * @param {{onCommand: (name: string) => void}} handlers
+   * @param {{panel: HTMLElement, topbar: HTMLElement, overlay?: HTMLElement}} roots
+   * @param {{onCommand: (name: string) => void, onParam?: (key: string, value: number) => void,
+   *          onControllerMode?: (mode: string) => void}} handlers
    */
-  constructor({ panel, topbar }, { onCommand }) {
+  constructor({ panel, topbar, overlay }, { onCommand, onParam = () => {}, onControllerMode = () => {} }) {
     panel.innerHTML = PANEL_HTML // static markup only — no simulation data interpolated
     this.bindings = new Map()
-    for (const root of [panel, topbar]) {
+    for (const root of [panel, topbar, overlay].filter(Boolean)) {
       root.querySelectorAll('[data-bind]').forEach((el) => this.bindings.set(el.dataset.bind, el))
       root.querySelectorAll('[data-command]').forEach((el) => {
         el.addEventListener('click', () => {
@@ -88,6 +37,12 @@ export class Dashboard {
         })
       })
     }
+    this.controllerSelect = panel.querySelector('[data-control="controllerMode"]')
+    this.controllerSelect.addEventListener('change', () => {
+      onControllerMode(this.controllerSelect.value)
+      this.controllerSelect.blur()
+    })
+    this.params = new ParameterPanel(this.bindings.get('params'), onParam)
   }
 
   set(key, text) {
@@ -95,13 +50,20 @@ export class Dashboard {
     if (el && el.textContent !== text) el.textContent = text
   }
 
+  /** Sets text and a colour tone (ok / warn / danger / accent / muted) on a chip. */
+  setChip(key, text, tone) {
+    this.set(key, text)
+    const el = this.bindings.get(key)
+    if (!el) return
+    for (const t of ['ok', 'warn', 'danger', 'accent', 'muted']) el.classList.toggle(`chip--${t}`, t === tone)
+  }
+
   update(t) {
     this.set('simTime', formatSimTime(t.time))
     this.set('fps', String(Math.round(t.fps)))
-    this.set('runState', t.paused ? 'PAUSED' : 'RUNNING')
-    this.bindings.get('runState')?.classList.toggle('chip--warn', t.paused)
+    this.setChip('runState', t.paused ? 'PAUSED' : 'RUNNING', t.paused ? 'warn' : 'ok')
     this.set('pauseBtn', t.paused ? 'Resume' : 'Pause')
-    this.set('mode', t.mode)
+    this.setChip('mode', t.mode, STATUS_TONE[t.mode])
     this.set('x', formatSigned(t.pose.x, 3))
     this.set('y', formatSigned(t.pose.y, 3))
     this.set('heading', formatNumber(t.pose.headingDeg, 1))
@@ -118,6 +80,31 @@ export class Dashboard {
     this.set('servoAngle', formatNumber(t.gripper.angle, 0))
     this.set('servoTarget', formatNumber(t.gripper.target, 0))
     this.set('gripperState', t.gripper.state)
+    if (t.line) this.updateLine(t.line)
+  }
+
+  updateLine(line) {
+    for (const side of ['left', 'right']) {
+      const s = line[side]
+      this.set(`${side}Ldr`, s ? String(s.raw).padStart(4, ' ') : '—')
+      this.setChip(`${side}LdrState`, s ? (s.black ? 'BLACK' : 'WHITE') : '—', s?.black ? 'danger' : 'muted')
+      const bar = this.bindings.get(`${side}LdrBar`)
+      if (bar) bar.style.width = `${((s?.raw ?? 0) / ADC_MAX) * 100}%`
+      const tick = this.bindings.get(`${side}LdrTick`)
+      if (tick) tick.style.left = `${(line.threshold / ADC_MAX) * 100}%`
+    }
+    this.set('ldrThreshold', String(line.threshold))
+    this.setChip('followerStatus', line.status, STATUS_TONE[line.status])
+    this.setChip('lineStatus', line.lineDetected ? 'DETECTED' : 'LOST', line.lineDetected ? 'ok' : 'warn')
+    this.set('lineError', line.error === null ? '—' : formatSigned(line.error, 2))
+    const m = line.marker
+    const markerText = m.state === 'CANDIDATE'
+      ? `CANDIDATE ${Math.round(m.progressMs)}/${m.dwellMs} ms`
+      : m.state === 'DETECTED' ? `DETECTED (#${m.count})` : m.count > 0 ? `armed · ${m.count} seen` : 'armed'
+    this.setChip('markerStatus', markerText, m.state === 'DETECTED' ? 'accent' : m.state === 'CANDIDATE' ? 'warn' : 'muted')
+    if (this.controllerSelect.value !== line.controllerMode && document.activeElement !== this.controllerSelect) {
+      this.controllerSelect.value = line.controllerMode
+    }
   }
 
   /** Bar centred at 0: fills right for positive values, left for negative (fraction in [-1, 1]). */
@@ -128,6 +115,14 @@ export class Dashboard {
     el.style.left = f >= 0 ? '50%' : `${50 + f * 50}%`
     el.style.width = `${Math.abs(f) * 50}%`
     el.classList.toggle('bar__fill--neg', f < 0)
+  }
+
+  setParams(config) {
+    this.params.setValues(config)
+  }
+
+  showParamError(message) {
+    this.set('paramError', message)
   }
 
   setCameraMode(mode) {

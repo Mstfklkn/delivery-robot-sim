@@ -35,13 +35,14 @@ test('keyboard drives the robot through the differential-drive model', async ({ 
   await page.waitForFunction(() => window.__adr && window.__adr.sim.stepCount > 10)
   await page.locator('#viewport canvas').click({ position: { x: 5, y: 5 } })
 
-  // Forward: x increases, heading unchanged
+  // Forward: x increases (start station faces +x), heading unchanged
+  const start = await pose(page)
   await page.keyboard.down('KeyW')
   await page.waitForTimeout(1200)
   await page.keyboard.up('KeyW')
   const afterForward = await pose(page)
-  expect(afterForward.x).toBeGreaterThan(0.1)
-  expect(Math.abs(afterForward.theta)).toBeLessThan(1e-6)
+  expect(afterForward.x - start.x).toBeGreaterThan(0.1)
+  expect(Math.abs(afterForward.theta - start.theta)).toBeLessThan(1e-6)
   await expect(page.locator('[data-bind="leftPwm"]')).not.toHaveText('—')
 
   // Pivot left: heading increases, position (axle midpoint) stays put once stopped
@@ -78,7 +79,8 @@ test('gripper, pause and reset controls work', async ({ page }) => {
   await page.keyboard.down('KeyW')
   await page.waitForTimeout(500)
   await page.keyboard.up('KeyW')
-  await page.getByRole('button', { name: 'Reset' }).click()
-  expect(await pose(page)).toEqual({ x: 0, y: 0, theta: 0 })
+  await page.getByRole('button', { name: 'Reset to start' }).click()
+  const startPose = await page.evaluate(() => ({ ...window.__adr.startPose }))
+  expect(await pose(page)).toEqual(startPose)
   await expect(page.locator('.log')).toContainText('Robot reset')
 })

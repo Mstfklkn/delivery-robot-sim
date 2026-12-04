@@ -21,9 +21,8 @@ export const ROBOT_DIMENSIONS = Object.freeze({
   wheelWidth: 0.026,
   casterOffset: 0.105, // caster distance in front of the drive axle
   casterBallRadius: 0.011,
-  // Sensors (positions relative to the drive-axle midpoint, x forward, y left)
-  ldrForwardOffset: 0.125,
-  ldrLateralOffset: 0.018, // each LDR sits this far left/right of the centreline
+  // Sensors (positions relative to the drive-axle midpoint, x forward, y left).
+  // LDR mounting offsets are runtime parameters (see PARAM_SCHEMA.ldr*Offset).
   ldrHeight: 0.012,
   ultrasonicForwardOffset: 0.145, // transducer face = ray origin
   ultrasonicHeight: 0.082, // above the carried package (top ≈ 0.058 m)
@@ -47,6 +46,21 @@ export const ENVIRONMENT = Object.freeze({
 
 /** Initial pose before a track/start station exists (Phase 1). */
 export const DEFAULT_START_POSE = Object.freeze({ x: 0, y: 0, theta: 0 })
+
+/**
+ * LDR line-sensor model. Each LDR averages the floor reflectance over a circular field of
+ * view (its "spot") and converts it to a 10-bit ADC value: white → high, black → low,
+ * like an LDR voltage divider read with analogRead() on A0/A1.
+ */
+export const LDR_MODEL = Object.freeze({
+  whiteAdc: 920, // reading over the white mat (reflectance 1)
+  blackAdc: 90, // reading over black tape (reflectance 0)
+  spotRadius: 0.01, // radius of the sensed floor area (m)
+  spotSamples: 48, // area samples per reading (uniform Vogel spiral)
+})
+
+/** Line-following controller modes. */
+export const LINE_CONTROLLER_MODES = Object.freeze(['SIMPLE', 'PID'])
 
 /** Simulation loop settings. */
 export const SIMULATION = Object.freeze({
@@ -77,7 +91,33 @@ export const PARAM_SCHEMA = Object.freeze({
   manualPivotPwm: { label: 'Manual pivot PWM', unit: 'PWM', min: 0, max: 255, step: 1, default: 140,
     description: 'Counter-rotating duty when turning in place.' },
   ldrThreshold: { label: 'LDR threshold', unit: 'ADC', min: 0, max: 1023, step: 1, default: 500,
-    description: 'Readings above this are treated as black (line).' },
+    description: 'Readings below this are treated as black (line); white reads high.' },
+  ldrForwardOffset: { label: 'LDR forward offset', unit: 'm', min: 0.05, max: 0.2, step: 0.005, default: 0.125,
+    description: 'Distance of both sensing points ahead of the drive axle.' },
+  ldrLeftOffset: { label: 'Left LDR offset', unit: 'm', min: 0.01, max: 0.018, step: 0.001, default: 0.015,
+    description: 'Left sensing point left of the centreline (10–18 mm keeps a 20 mm line between the sensors yet in view).' },
+  ldrRightOffset: { label: 'Right LDR offset', unit: 'm', min: 0.01, max: 0.018, step: 0.001, default: 0.015,
+    description: 'Distance of the right sensing point right of the centreline.' },
+  ldrNoise: { label: 'LDR noise (σ)', unit: 'ADC', min: 0, max: 100, step: 1, default: 0,
+    description: 'Gaussian measurement noise standard deviation; 0 disables noise.' },
+  linePresenceLevel: { label: 'Line presence level', unit: 'ADC', min: 1, max: 1023, step: 1, default: 870,
+    description: 'If either reading is below this the line is considered in view (partial coverage counts).' },
+  lineBasePwm: { label: 'Line base speed', unit: 'PWM', min: 0, max: 255, step: 1, default: 150,
+    description: 'Duty for both motors while following a straight line.' },
+  lineSteerPwm: { label: 'Steering strength', unit: 'PWM', min: 0, max: 255, step: 1, default: 110,
+    description: 'SIMPLE mode: duty added to one wheel and removed from the other when a sensor sees black.' },
+  lineSearchPwm: { label: 'Search pivot speed', unit: 'PWM', min: 40, max: 255, step: 1, default: 100,
+    description: 'Pivot duty while searching for a lost line.' },
+  lineLossMs: { label: 'Line-loss delay', unit: 'ms', min: 50, max: 3000, step: 10, default: 300,
+    description: 'The line must be out of view this long before it is declared lost (bridges gaps).' },
+  lineSearchTimeoutMs: { label: 'Search timeout', unit: 'ms', min: 500, max: 20000, step: 100, default: 5000,
+    description: 'Give up and stop if the line is not re-acquired within this time.' },
+  pidKp: { label: 'PID Kp', unit: 'PWM', min: 0, max: 1000, step: 1, default: 260,
+    description: 'PID mode: PWM differential per unit of normalised analog error.' },
+  pidKi: { label: 'PID Ki', unit: 'PWM/s', min: 0, max: 500, step: 1, default: 0,
+    description: 'PID mode: integral gain.' },
+  pidKd: { label: 'PID Kd', unit: 'PWM·s', min: 0, max: 100, step: 0.5, default: 12,
+    description: 'PID mode: derivative gain.' },
   obstacleThresholdCm: { label: 'Obstacle stop distance', unit: 'cm', min: 2, max: 100, step: 1, default: 15,
     description: 'Stop when an echo is closer than this.' },
   obstacleClearCm: { label: 'Obstacle clear distance', unit: 'cm', min: 3, max: 150, step: 1, default: 20,
@@ -137,6 +177,10 @@ export function validateRelations(config) {
   if (!(config.obstacleClearCm > config.obstacleThresholdCm)) {
     throw new Error(`obstacleClearCm (${config.obstacleClearCm}) must be greater than obstacleThresholdCm `
       + `(${config.obstacleThresholdCm}) so stop/resume has hysteresis`)
+  }
+  if (!(config.linePresenceLevel > config.ldrThreshold)) {
+    throw new Error(`linePresenceLevel (${config.linePresenceLevel}) must be greater than ldrThreshold `
+      + `(${config.ldrThreshold})`)
   }
   if (!(config.gripperClosedDeg > config.gripperOpenDeg)) {
     throw new Error(`gripperClosedDeg (${config.gripperClosedDeg}) must be greater than gripperOpenDeg `

@@ -6,6 +6,8 @@
  * (S:STATE / D:left,right,distance).
  */
 
+import { isLineInView } from '../robot/LineFollower.js'
+
 const RAD_TO_DEG = 180 / Math.PI
 
 function gripperState(gripper) {
@@ -22,10 +24,36 @@ function motorTelemetry(motor, wheelRadius) {
   }
 }
 
+function markerTelemetry(line, config) {
+  const detector = line.marker
+  const state = detector.detected ? 'DETECTED' : detector.candidate ? 'CANDIDATE' : 'IDLE'
+  return Object.freeze({ state, progressMs: detector.progressMs, dwellMs: config.deliveryMarkerMs, count: line.markerEvents })
+}
+
+/** Line-sensor / line-follower telemetry, or null when there is no line system. */
+function lineTelemetry(line, config) {
+  if (!line) return null
+  const reading = line.latest
+  const sensor = (s) => (s ? Object.freeze({ raw: s.raw, black: s.black }) : null)
+  const lineDetected = reading ? isLineInView(reading, config) : false
+  const following = line.follower.status !== 'DISABLED'
+  return Object.freeze({
+    left: sensor(reading?.left),
+    right: sensor(reading?.right),
+    threshold: config.ldrThreshold,
+    presenceLevel: config.linePresenceLevel,
+    lineDetected,
+    error: following && line.lastCommand ? line.lastCommand.error : null,
+    status: line.follower.status,
+    controllerMode: line.controllerMode,
+    marker: markerTelemetry(line, config),
+  })
+}
+
 /**
- * @param {{robot: object, sim: object, mode: string, fps?: number}} source
+ * @param {{robot: object, sim: object, mode: string, fps?: number, line?: object}} source
  */
-export function createTelemetrySnapshot({ robot, sim, mode, fps = 0 }) {
+export function createTelemetrySnapshot({ robot, sim, mode, fps = 0, line = null }) {
   const { pose, body, config } = robot
   const heading = ((pose.theta * RAD_TO_DEG) % 360 + 360) % 360
   return Object.freeze({
@@ -45,5 +73,6 @@ export function createTelemetrySnapshot({ robot, sim, mode, fps = 0 }) {
       target: robot.gripper.servo.target,
       state: gripperState(robot.gripper),
     }),
+    line: lineTelemetry(line, config),
   })
 }
