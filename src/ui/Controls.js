@@ -18,6 +18,9 @@ export const KEY_ACTIONS = Object.freeze({
   KeyR: 'reset',
   KeyV: 'sensors',
   KeyL: 'toggleAuto',
+  Escape: 'estop', // EMERGENCY STOP (latched). Reset only from the dashboard, with confirmation.
+  KeyX: 'estop',
+  KeyB: 'placeObstacle',
 })
 
 const MODIFIER_KEYS = new Set(['MetaLeft', 'MetaRight', 'ControlLeft', 'ControlRight'])

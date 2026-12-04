@@ -77,6 +77,11 @@ export class DCMotor {
     this.state = INITIAL_STATE
   }
 
+  /** The wheel is mechanically blocked: surface speed drops to zero, command unchanged. */
+  stall() {
+    this.state = { ...this.state, velocity: 0 }
+  }
+
   get command() { return this.state.command }
   /** Wheel surface speed (m/s). */
   get velocity() { return this.state.velocity }
@@ -115,6 +120,11 @@ export class MotorDriver {
   reset() {
     this.left.reset()
     this.right.reset()
+  }
+
+  stall() {
+    this.left.stall()
+    this.right.stall()
   }
 }
 

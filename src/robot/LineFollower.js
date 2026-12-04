@@ -18,6 +18,11 @@
  * Loss & recovery: out of view for lineLossMs → LINE_LOST; pivot toward the side the
  * line was last seen (SEARCHING) until it is re-acquired, or stop (FAILED) after
  * lineSearchTimeoutMs.
+ *
+ * Safety holds (Phase 3): while the safety layer blocks motion the follower waits in
+ * OBSTACLE_WAIT or SENSOR_FAULT with zero output and frozen timers, remembering whether it
+ * was FOLLOWING or SEARCHING; resumeFromSafety() returns to exactly that state. All status
+ * changes go through FOLLOWER_TRANSITIONS — anything else throws.
  */
 import { LDR_MODEL, LINE_CONTROLLER_MODES } from '../utils/Constants.js'
 import { mixDifferential } from './RobotController.js'
@@ -28,9 +33,25 @@ export const FOLLOWER_STATUS = Object.freeze({
   SEARCHING: 'SEARCHING',
   AT_MARKER: 'AT_MARKER',
   FAILED: 'FAILED',
+  OBSTACLE_WAIT: 'OBSTACLE_WAIT',
+  SENSOR_FAULT: 'SENSOR_FAULT',
 })
 
 const S = FOLLOWER_STATUS
+
+/** Allowed status transitions (start()/stop() are hard resets to DISABLED first). */
+export const FOLLOWER_TRANSITIONS = Object.freeze({
+  DISABLED: Object.freeze([S.FOLLOWING]),
+  FOLLOWING: Object.freeze([S.SEARCHING, S.AT_MARKER, S.OBSTACLE_WAIT, S.SENSOR_FAULT, S.DISABLED]),
+  SEARCHING: Object.freeze([S.FOLLOWING, S.FAILED, S.OBSTACLE_WAIT, S.SENSOR_FAULT, S.DISABLED]),
+  OBSTACLE_WAIT: Object.freeze([S.FOLLOWING, S.SEARCHING, S.SENSOR_FAULT, S.DISABLED]),
+  SENSOR_FAULT: Object.freeze([S.FOLLOWING, S.SEARCHING, S.OBSTACLE_WAIT, S.DISABLED]),
+  AT_MARKER: Object.freeze([S.DISABLED]),
+  FAILED: Object.freeze([S.DISABLED]),
+})
+
+const HOLD_FOR = Object.freeze({ OBSTACLE_STOP: S.OBSTACLE_WAIT, INITIALIZING: S.OBSTACLE_WAIT, SENSOR_FAULT: S.SENSOR_FAULT })
+const isHold = (status) => status === S.OBSTACLE_WAIT || status === S.SENSOR_FAULT
 const ADC_SPAN = LDR_MODEL.whiteAdc - LDR_MODEL.blackAdc
 const SIDE_DEADBAND_ADC = 5
 /** Straddling a line keeps at least one reading above this; uniform floors below it are not a line. */
@@ -68,6 +89,7 @@ export class LineFollower {
     this.lastSide = 1 // +1 = line last seen on the left, −1 = right (default search: left)
     this.integral = 0
     this.prevError = null
+    this.resumeStatus = null
     this.lastOutput = Object.freeze({ ...STOP, error: 0, lineDetected: false })
   }
 
@@ -78,15 +100,47 @@ export class LineFollower {
     this.reset()
     this.lastSide = keepSide
     this.mode = mode
-    this.status = S.FOLLOWING
+    this.transition(S.FOLLOWING)
   }
 
   stop() {
     this.reset()
   }
 
+  /** Validated status change. */
+  transition(to) {
+    if (!FOLLOWER_TRANSITIONS[this.status].includes(to)) {
+      throw new Error(`Invalid line-follower transition ${this.status} → ${to}`)
+    }
+    this.status = to
+  }
+
   holdAtMarker() {
-    this.status = S.AT_MARKER
+    this.transition(S.AT_MARKER)
+  }
+
+  get holding() {
+    return isHold(this.status)
+  }
+
+  /**
+   * Stops for a safety condition, preserving the line-following context.
+   * @param {'OBSTACLE_STOP'|'INITIALIZING'|'SENSOR_FAULT'} safetyState
+   */
+  holdForSafety(safetyState) {
+    const target = HOLD_FOR[safetyState]
+    if (!target) throw new Error(`Unknown safety state "${safetyState}"`)
+    if (this.status === target) return
+    if (!isHold(this.status)) this.resumeStatus = this.status
+    this.transition(target)
+    this.prevError = null
+  }
+
+  /** Returns to FOLLOWING or SEARCHING, whichever was active before the hold. */
+  resumeFromSafety() {
+    if (!isHold(this.status)) throw new Error(`Invalid line-follower transition ${this.status} → resume`)
+    this.transition(this.resumeStatus ?? S.FOLLOWING)
+    this.prevError = null
   }
 
   /** Returns and clears events not yet consumed (LINE_LOST, LINE_REACQUIRED, SEARCH_FAILED). */
@@ -119,14 +173,14 @@ export class LineFollower {
   }
 
   compute(reading, config, dt, lineDetected) {
-    if (this.status === S.DISABLED || this.status === S.AT_MARKER || this.status === S.FAILED) {
-      return { ...STOP, error: 0 }
+    if (this.status === S.DISABLED || this.status === S.AT_MARKER || this.status === S.FAILED || isHold(this.status)) {
+      return { ...STOP, error: 0 } // safety holds freeze the loss/search timers
     }
     if (this.status === S.SEARCHING) return this.search(config, dt, lineDetected, reading)
 
     this.lostMs = lineDetected ? 0 : this.lostMs + dt * 1000
     if (this.lostMs >= config.lineLossMs) {
-      this.status = S.SEARCHING
+      this.transition(S.SEARCHING)
       this.searchMs = 0
       this.emit('LINE_LOST')
       return this.search(config, 0, false, reading)
@@ -151,7 +205,7 @@ export class LineFollower {
 
   search(config, dt, lineDetected, reading) {
     if (lineDetected) {
-      this.status = S.FOLLOWING
+      this.transition(S.FOLLOWING)
       this.lostMs = 0
       this.integral = 0
       this.prevError = null
@@ -160,7 +214,7 @@ export class LineFollower {
     }
     this.searchMs += dt * 1000
     if (this.searchMs >= config.lineSearchTimeoutMs) {
-      this.status = S.FAILED
+      this.transition(S.FAILED)
       this.emit('SEARCH_FAILED')
       return { ...STOP, error: 0 }
     }

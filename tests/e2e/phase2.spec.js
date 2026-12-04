@@ -44,7 +44,7 @@ test('follows the line autonomously in real time and keeps the sensors on it', a
   await ready(page)
   const start = await page.evaluate(() => ({ ...window.__adr.robot.pose }))
   await page.getByRole('button', { name: 'Start line following' }).click()
-  await expect(page.locator('[data-bind="mode"]')).toHaveText('AUTO')
+  await expect(page.locator('[data-bind="mode"]')).toHaveText('AUTONOMOUS')
   await expect(page.locator('[data-bind="followerStatus"]')).toHaveText('FOLLOWING')
   let worst = 0
   for (let i = 0; i < 12; i++) {
@@ -59,15 +59,15 @@ test('follows the line autonomously in real time and keeps the sensors on it', a
   expect(errors).toEqual([])
 })
 
-test('manual keys cannot fight AUTO; Space stops and returns to MANUAL', async ({ page }) => {
+test('manual keys cannot fight AUTONOMOUS; Space stops and returns to MANUAL', async ({ page }) => {
   await ready(page)
   await page.keyboard.press('KeyL')
-  await expect(page.locator('[data-bind="mode"]')).toHaveText('AUTO')
+  await expect(page.locator('[data-bind="mode"]')).toHaveText('AUTONOMOUS')
   await page.keyboard.down('KeyA')
   await page.waitForTimeout(300)
   await page.keyboard.up('KeyA')
   await expect(page.locator('.log')).toContainText('Manual drive ignored')
-  expect(await page.evaluate(() => window.__adr.arbiter.mode)).toBe('AUTO')
+  expect(await page.evaluate(() => window.__adr.arbiter.mode)).toBe('AUTONOMOUS')
 
   await page.keyboard.press('Space')
   await expect(page.locator('[data-bind="mode"]')).toHaveText('MANUAL')

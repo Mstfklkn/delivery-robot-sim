@@ -184,3 +184,45 @@ describe('isLineInView', () => {
     expect(isLineInView(...r(560, 530, 20))).toBe(false) // noisy concrete
   })
 })
+
+describe('LineFollower safety holds and transitions (Phase 3)', () => {
+  it('holds in OBSTACLE_WAIT with zero output and resumes the previous state', () => {
+    const f = started()
+    f.update(reading(NEAR, NEAR), cfg, DT)
+    f.holdForSafety('OBSTACLE_STOP')
+    expect(f.status).toBe(S.OBSTACLE_WAIT)
+    expect(f.update(reading(NEAR, NEAR), cfg, DT)).toMatchObject({ left: 0, right: 0 })
+    f.resumeFromSafety()
+    expect(f.status).toBe(S.FOLLOWING)
+  })
+
+  it('preserves SEARCHING context across a hold and does not advance the search timer', () => {
+    const f = started()
+    for (let t = 0; t <= 0.4; t += DT) f.update(reading(WHITE, WHITE), cfg, DT)
+    expect(f.status).toBe(S.SEARCHING)
+    const searched = f.searchMs
+    f.holdForSafety('SENSOR_FAULT')
+    expect(f.status).toBe(S.SENSOR_FAULT)
+    for (let t = 0; t < 10; t += DT) f.update(reading(WHITE, WHITE), cfg, DT)
+    expect(f.searchMs).toBe(searched)
+    f.holdForSafety('OBSTACLE_STOP') // switching hold kind keeps the context
+    f.resumeFromSafety()
+    expect(f.status).toBe(S.SEARCHING)
+  })
+
+  it('rejects unsafe transitions', () => {
+    const f = new LineFollower()
+    expect(() => f.holdForSafety('OBSTACLE_STOP')).toThrow(/transition/) // not running
+    const g = started()
+    g.holdForSafety('OBSTACLE_STOP')
+    expect(() => g.holdAtMarker()).toThrow(/transition/) // no marker while waiting
+    expect(() => new LineFollower().resumeFromSafety()).toThrow(/transition/)
+  })
+
+  it('exposes the transition table for documentation and tests', async () => {
+    const { FOLLOWER_TRANSITIONS } = await import('../../src/robot/LineFollower.js')
+    expect(FOLLOWER_TRANSITIONS.OBSTACLE_WAIT).toEqual(expect.arrayContaining(['FOLLOWING', 'SEARCHING', 'DISABLED']))
+    expect(FOLLOWER_TRANSITIONS.FAILED).toEqual(['DISABLED'])
+    expect(FOLLOWER_TRANSITIONS.AT_MARKER).not.toContain('OBSTACLE_WAIT')
+  })
+})

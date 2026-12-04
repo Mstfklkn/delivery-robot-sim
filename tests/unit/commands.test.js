@@ -1,0 +1,171 @@
+import { describe, it, expect, vi } from 'vitest'
+import { createWorld } from '../../src/simulation/World.js'
+import { createCommands } from '../../src/app/commands.js'
+import { EchoVisual } from '../../src/render/EchoVisual.js'
+import { RobotModel } from '../../src/robot/RobotModel.js'
+
+/** Real world + command handlers; only the browser-specific UI pieces are stubbed. */
+function setup({ confirm = () => true } = {}) {
+  const w = createWorld()
+  const ui = {
+    keyboard: { releaseAll: vi.fn() },
+    model: new RobotModel(w.robot.config),
+    view: { jumpTo: vi.fn(), cycleCameraMode: vi.fn(() => 'free') },
+    dashboard: { setCameraMode: vi.fn(), clearLog: vi.fn() },
+    confirm: vi.fn(confirm),
+  }
+  const commands = createCommands(w, ui)
+  const run = (seconds) => { for (let i = 0; i < Math.round(seconds * 120); i++) w.sim.step() }
+  run(0.3)
+  return { w, ui, commands, run }
+}
+
+describe('operator commands', () => {
+  it('Space stop is ordinary: not latched, leaves AUTONOMOUS, robot can drive again immediately', () => {
+    const { w, ui, commands, run } = setup()
+    commands.autoOn()
+    run(1)
+    commands.stop()
+    expect(w.safety.estop.latched).toBe(false)
+    expect(w.arbiter.mode).toBe('MANUAL')
+    expect(ui.keyboard.releaseAll).toHaveBeenCalled()
+    expect(w.arbiter.submit('MANUAL', 150, 150)).toBe(true)
+    expect(w.robot.motors.left.command).toBe(150)
+  })
+
+  it('estop latches; a second press is harmless', () => {
+    const { w, commands } = setup()
+    commands.estop()
+    commands.estop()
+    expect(w.safety.estop.latched).toBe(true)
+    expect(w.logger.entries.some((e) => /already latched/.test(e.message))).toBe(true)
+  })
+
+  it('resetEstop asks for confirmation; cancelling keeps the latch', () => {
+    const { w, ui, commands } = setup({ confirm: () => false })
+    commands.estop()
+    commands.resetEstop()
+    expect(ui.confirm).toHaveBeenCalledOnce()
+    expect(w.safety.estop.latched).toBe(true)
+    expect(w.logger.entries.some((e) => /reset cancelled/.test(e.message))).toBe(true)
+  })
+
+  it('confirmed reset releases the latch without restarting anything', () => {
+    const { w, commands, run } = setup()
+    commands.autoOn()
+    run(1)
+    commands.estop()
+    run(1)
+    const pose = { ...w.robot.pose }
+    commands.resetEstop()
+    expect(w.safety.estop.latched).toBe(false)
+    run(2)
+    expect(w.robot.pose).toEqual(pose)
+    expect(w.line.follower.status).toBe('DISABLED')
+  })
+
+  it('resetEstop when not latched does nothing', () => {
+    const { w, ui, commands } = setup()
+    commands.resetEstop()
+    expect(ui.confirm).not.toHaveBeenCalled()
+    expect(w.logger.entries.some((e) => /not latched/.test(e.message))).toBe(true)
+  })
+
+  it('reset (R) returns to the start but never clears a latched E-stop', () => {
+    const { w, commands, run } = setup()
+    commands.autoOn()
+    run(2)
+    commands.estop()
+    commands.reset()
+    expect(w.robot.pose).toEqual(w.startPose)
+    expect(w.safety.estop.latched).toBe(true)
+    expect(w.safety.obstacle.state).toBe('INITIALIZING') // sensor is re-validated
+  })
+
+  it('places a test obstacle ahead of the sensor and removes it again', () => {
+    const { w, commands, run } = setup()
+    commands.placeObstacle()
+    run(0.2)
+    expect(w.safety.latest.status).toBe('VALID')
+    expect(w.safety.latest.distanceCm).toBeCloseTo(45, 0)
+    commands.clearObstacles()
+    expect(w.field.obstacles.some((o) => o.kind === 'test')).toBe(false)
+  })
+
+  it('toggles the service cart and the simulated sensor fault', () => {
+    const { w, commands, run } = setup()
+    commands.toggleCart()
+    expect(w.field.get('cart').visible).toBe(false)
+    commands.toggleCart()
+    expect(w.field.get('cart').visible).toBe(true)
+    commands.toggleFault()
+    run(0.3)
+    expect(w.safety.state).toBe('SENSOR_FAULT')
+    commands.toggleFault()
+    run(0.3)
+    expect(w.safety.state).toBe('CLEAR')
+  })
+
+  it('toggleAuto, autoOff, pause, gripper, camera, sensors and clearLog behave', () => {
+    const { w, ui, commands } = setup()
+    commands.toggleAuto()
+    expect(w.arbiter.mode).toBe('AUTONOMOUS')
+    commands.toggleAuto()
+    expect(w.arbiter.mode).toBe('MANUAL')
+    commands.autoOn()
+    commands.autoOff()
+    expect(w.arbiter.mode).toBe('MANUAL')
+    commands.pause()
+    expect(w.sim.paused).toBe(true)
+    commands.pause()
+    expect(w.sim.paused).toBe(false)
+    commands.gripper()
+    expect(w.robot.gripper.isCommandedClosed).toBe(true)
+    commands.camera()
+    expect(ui.dashboard.setCameraMode).toHaveBeenCalledWith('free')
+    commands.sensors()
+    expect(ui.model.sensorVisualsVisible).toBe(false)
+    commands.clearLog()
+    expect(w.logger.entries).toEqual([])
+  })
+})
+
+describe('EchoVisual', () => {
+  it('draws a ray to the hit point and hides without an echo or when disabled', () => {
+    const echo = new EchoVisual()
+    const reading = { origin: { x: 0, y: 0 }, hitPoint: { x: 0.3, y: 0.1 } }
+    echo.update(reading, 0xff0000)
+    expect(echo.root.visible).toBe(true)
+    expect(echo.dot.position.x).toBeCloseTo(0.3)
+    expect(echo.dot.position.z).toBeCloseTo(-0.1)
+    expect(echo.material.color.getHex()).toBe(0xff0000)
+    echo.update(reading, 0xff0000, false)
+    expect(echo.root.visible).toBe(false)
+    echo.update({ origin: { x: 0, y: 0 } }, 0xff0000)
+    expect(echo.root.visible).toBe(false)
+    echo.update(null, 0)
+    expect(echo.root.visible).toBe(false)
+  })
+})
+
+describe('commands release held keys and clear held requests (review)', () => {
+  it('autoOff and toggleAuto release held drive keys', () => {
+    const { ui, commands } = setup()
+    commands.autoOn()
+    ui.keyboard.releaseAll.mockClear()
+    commands.autoOff()
+    expect(ui.keyboard.releaseAll).toHaveBeenCalled()
+    commands.toggleAuto()
+    ui.keyboard.releaseAll.mockClear()
+    commands.toggleAuto()
+    expect(ui.keyboard.releaseAll).toHaveBeenCalled()
+  })
+
+  it('reset clears the held motor request in the arbiter', () => {
+    const { w, commands } = setup()
+    w.arbiter.submit('MANUAL', 200, 200)
+    commands.reset()
+    expect(w.arbiter.requested).toBeNull()
+    expect(w.arbiter.applied).toEqual({ left: 0, right: 0 })
+  })
+})

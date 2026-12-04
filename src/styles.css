@@ -153,3 +153,40 @@ kbd {
 .param input[type='range'] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
 .param-error { color: var(--danger); font-size: 11px; margin: 0; min-height: 0; }
 .param-error:empty { display: none; }
+
+/* ---- Phase 3: safety ---- */
+.danger { color: var(--danger); }
+.btn--estop {
+  background: #b71c1c; border-color: #ff5252; color: #fff; font-weight: 700; letter-spacing: 0.5px;
+  box-shadow: 0 0 0 1px #00000055 inset;
+}
+.btn--estop:hover { background: #d32f2f; border-color: #ff8a80; }
+.btn--sm { padding: 3px 10px; font-size: 11px; }
+.card--safety { border-color: #3a2a2a; }
+.bar--ultra { height: 10px; }
+.bar__fill--ultra { left: 0; background: var(--accent); transition: width 60ms linear; }
+.bar__fill--ultra.is-stop { background: var(--danger); }
+.bar__fill--ultra.is-band { background: var(--warn); }
+.bar__tick--clear { background: var(--ok); }
+.last-event { margin: 8px 0; font: 11px/1.4 var(--mono); color: var(--text-dim); min-height: 1.4em; }
+.last-event.is-warn { color: var(--warn); }
+.last-event.is-error { color: var(--danger); }
+
+/* Prominent state indication around the 3D view */
+.viewport::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 3;
+  border: 3px solid transparent; transition: border-color 150ms;
+}
+.app--obstacle .viewport::after { border-color: #ffab00aa; }
+.app--fault .viewport::after { border-color: #aa00ffaa; }
+.app--estop .viewport::after { border-color: #ff1744; animation: estop-pulse 0.8s infinite; }
+@keyframes estop-pulse { 50% { border-color: #ff174433; } }
+.estop-banner {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 4;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none;
+  padding: 14px 26px; border-radius: 10px; background: #b71c1ce6; border: 2px solid #ff8a80;
+  color: #fff; font: 700 20px var(--sans); letter-spacing: 1px; text-align: center;
+  box-shadow: 0 8px 30px #000a;
+}
+.estop-banner small { font: 400 12px var(--sans); letter-spacing: 0; opacity: 0.9; }
+.estop-banner[hidden] { display: none; }

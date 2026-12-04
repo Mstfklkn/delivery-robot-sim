@@ -131,9 +131,9 @@ export class RobotModel {
     chassis.add(ultrasonic)
     this.parts.ultrasonic = ultrasonic
 
-    // Detection cone: apex at the transducer face, unit length along +X, scaled to range
-    const halfAngle = THREE.MathUtils.degToRad(D.ultrasonicConeHalfAngleDeg)
-    const coneGeometry = new THREE.ConeGeometry(Math.tan(halfAngle), 1, 32, 1, true)
+    // Detection cone: apex at the transducer face, unit length and unit end radius along +X;
+    // applyConfig() scales it to range × tan(beam half-angle) and rotates it by the mount yaw
+    const coneGeometry = new THREE.ConeGeometry(1, 1, 32, 1, true)
     coneGeometry.translate(0, -0.5, 0).rotateZ(Math.PI / 2) // apex at origin, opening toward +X
     const coneMaterial = new THREE.MeshBasicMaterial({
       color: CONE_COLOR, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide,
@@ -145,12 +145,13 @@ export class RobotModel {
       new THREE.BufferGeometry().setFromPoints(
         Array.from({ length: 48 }, (_, i) => {
           const a = (i / 48) * Math.PI * 2
-          return new THREE.Vector3(1, Math.sin(a) * Math.tan(halfAngle), Math.cos(a) * Math.tan(halfAngle))
+          return new THREE.Vector3(1, Math.sin(a), Math.cos(a))
         }),
       ),
       rimMaterial,
     )
     cone.add(rim)
+    cone.userData.materials = [coneMaterial, rimMaterial]
     cone.position.copy(ultrasonic.position)
     chassis.add(cone)
     this.parts.ultrasonicCone = cone
@@ -264,7 +265,14 @@ export class RobotModel {
     this.parts.chassis.position.y = radius - DEFAULT_WHEEL_RADIUS
     this.placeLineSensors(config)
     const range = config.ultrasonicRangeCm / 100
-    this.parts.ultrasonicCone.scale.set(range, range, range)
+    const spread = range * Math.tan(THREE.MathUtils.degToRad(config.ultrasonicBeamHalfAngleDeg))
+    this.parts.ultrasonicCone.scale.set(range, spread, spread)
+    this.parts.ultrasonicCone.rotation.y = THREE.MathUtils.degToRad(config.ultrasonicMountYawDeg)
+  }
+
+  /** Colours the detection cone (and its rim) by safety state. */
+  setConeColor(hex) {
+    for (const material of this.parts.ultrasonicCone.userData.materials) material.color.setHex(hex)
   }
 
   /** Positions LDR modules and their ground spots from the configured mounting offsets. */

@@ -63,7 +63,7 @@ describe('createTelemetrySnapshot with line following', () => {
     line.enable('PID')
     sim.advance(0.1)
     const t = createTelemetrySnapshot({ robot, sim, mode: arbiter.mode, line })
-    expect(t.mode).toBe('AUTO')
+    expect(t.mode).toBe('AUTONOMOUS')
     expect(t.line.left.raw).toBeGreaterThan(0)
     expect(t.line.right.raw).toBeLessThanOrEqual(1023)
     expect(t.line.threshold).toBe(500)
@@ -78,5 +78,35 @@ describe('createTelemetrySnapshot with line following', () => {
     const robot = new Robot(DEFAULT_CONFIG, { x: 0, y: 0, theta: 0 })
     const t = createTelemetrySnapshot({ robot, sim: new Simulation({ robot }), mode: 'MANUAL' })
     expect(t.line).toBeNull()
+  })
+})
+
+describe('createTelemetrySnapshot with the safety system (Phase 3)', () => {
+  it('reports ultrasonic reading, safety state, E-stop latch, control source and last event', async () => {
+    const { createWorld } = await import('../../src/simulation/World.js')
+    const w = createWorld({
+      obstacles: [{ id: 'box', type: 'box', x: -1.5, y: -1.2, length: 0.2, width: 0.3, height: 0.3 }], // ≈ 35 cm ahead of the start
+    })
+    w.sim.advance(0.2)
+    const t = createTelemetrySnapshot({ robot: w.robot, sim: w.sim, mode: w.arbiter.mode, line: w.line, safety: w.safety, arbiter: w.arbiter })
+    expect(t.safety.ultrasonic.status).toBe('VALID')
+    expect(t.safety.ultrasonic.distanceCm).toBeGreaterThan(20)
+    expect(t.safety.ultrasonic.hitId).toBe('box')
+    expect(t.safety.state).toBe('CLEAR')
+    expect(t.safety.thresholds).toEqual({ stopCm: 15, clearCm: 20, rangeCm: 200 })
+    expect(t.safety.estop).toEqual({ latched: false, reason: null, rejected: 0 })
+    expect(t.safety.controlSource).toBe('MANUAL')
+    expect(t.safety.lastEvent.message).toMatch(/clear/)
+
+    w.safety.emergencyStop('test')
+    const e = createTelemetrySnapshot({ robot: w.robot, sim: w.sim, mode: w.arbiter.mode, line: w.line, safety: w.safety, arbiter: w.arbiter })
+    expect(e.safety.state).toBe('EMERGENCY_STOP')
+    expect(e.safety.estop.latched).toBe(true)
+    expect(e.safety.lastEvent.level).toBe('error')
+  })
+
+  it('omits safety data when no safety system is given', () => {
+    const robot = new Robot(DEFAULT_CONFIG, { x: 0, y: 0, theta: 0 })
+    expect(createTelemetrySnapshot({ robot, sim: new Simulation({ robot }), mode: 'MANUAL' }).safety).toBeNull()
   })
 })
