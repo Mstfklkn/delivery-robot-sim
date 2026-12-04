@@ -1,0 +1,70 @@
+/**
+ * Headless robot model: drive motors, gripper servo and pose.
+ *
+ * This class owns the physical state and is rendering-agnostic (it can run in Node for
+ * tests). The 3D meshes live in RobotModel, which reads this state every frame.
+ */
+import { MotorDriver, motorParamsFromConfig } from './Motors.js'
+import { Gripper } from './Gripper.js'
+import { stepDifferentialDrive } from '../simulation/Physics.js'
+
+function validatePose(pose) {
+  const ok = pose && ['x', 'y', 'theta'].every((k) => typeof pose[k] === 'number' && Number.isFinite(pose[k]))
+  if (!ok) throw new Error(`Invalid pose ${JSON.stringify(pose)}: expected finite {x, y, theta}`)
+  return Object.freeze({ x: pose.x, y: pose.y, theta: pose.theta })
+}
+
+export class Robot {
+  /**
+   * @param {object} config - validated simulation config (see Constants.DEFAULT_CONFIG)
+   * @param {{x:number,y:number,theta:number}} initialPose - metres / radians
+   */
+  constructor(config, initialPose) {
+    this.config = config
+    this.motors = new MotorDriver(motorParamsFromConfig(config))
+    this.gripper = new Gripper(config)
+    this.pose = validatePose(initialPose)
+    this.body = Object.freeze({ v: 0, omega: 0 })
+    this.odometer = 0 // total distance travelled by the axle midpoint (m)
+  }
+
+  /** Applies a new (already validated) configuration without resetting motion state. */
+  applyConfig(config) {
+    this.config = config
+    this.motors.configure(motorParamsFromConfig(config))
+    this.gripper.applyConfig(config)
+  }
+
+  /** Advances the physical state by one fixed time step. */
+  update(dt) {
+    const leftStart = this.motors.left.velocity
+    const rightStart = this.motors.right.velocity
+    this.motors.update(dt)
+    this.gripper.update(dt)
+    // Mean wheel speed over the step (speeds ramp linearly within a step), consistent with
+    // the trapezoidal wheel-angle integration in DCMotor
+    const { pose, v, omega } = stepDifferentialDrive(
+      this.pose,
+      (leftStart + this.motors.left.velocity) / 2,
+      (rightStart + this.motors.right.velocity) / 2,
+      this.config.wheelBase,
+      dt,
+    )
+    this.pose = Object.freeze(pose)
+    this.body = Object.freeze({ v, omega })
+    this.odometer += Math.abs(v) * dt
+  }
+
+  /** Teleports the robot (used for reset only) and brings everything to rest. */
+  resetPose(pose) {
+    this.pose = validatePose(pose)
+    this.body = Object.freeze({ v: 0, omega: 0 })
+    this.odometer = 0
+    this.motors.reset()
+    this.gripper.reset()
+  }
+
+  get isMoving() {
+    return Math.abs(this.motors.left.velocity) > 1e-6 || Math.abs(this.motors.right.velocity) > 1e-6
+  }
+}
