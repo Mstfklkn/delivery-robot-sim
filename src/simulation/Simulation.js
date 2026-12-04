@@ -24,18 +24,26 @@ export class Simulation {
     this.simTime = 0
     this.stepCount = 0
     this.paused = false
-    this.stepHooks = []
+    this.stepHooks = [] // hooks in execution order (derived from hookEntries)
+    this.hookEntries = []
+    this.hookSeq = 0
   }
 
   /**
-   * Registers a function called at the start of every fixed step.
+   * Registers a function called at the start of every fixed step. Hooks run in ascending
+   * `priority` (default 100); hooks with equal priority run in registration order.
    * @param {(dt:number, simTime:number) => void} hook
+   * @param {{priority?: number}} [options]
    * @returns {() => void} unsubscribe function
    */
-  addStepHook(hook) {
-    this.stepHooks = [...this.stepHooks, hook]
+  addStepHook(hook, { priority = 100 } = {}) {
+    this.hookSeq += 1
+    const entry = Object.freeze({ hook, priority, seq: this.hookSeq })
+    this.hookEntries = [...this.hookEntries, entry].sort((a, b) => a.priority - b.priority || a.seq - b.seq)
+    this.stepHooks = this.hookEntries.map((e) => e.hook)
     return () => {
-      this.stepHooks = this.stepHooks.filter((h) => h !== hook)
+      this.hookEntries = this.hookEntries.filter((e) => e !== entry)
+      this.stepHooks = this.hookEntries.map((e) => e.hook)
     }
   }
 

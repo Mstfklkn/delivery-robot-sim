@@ -26,12 +26,26 @@ export const ROBOT_DIMENSIONS = Object.freeze({
   ldrHeight: 0.012,
   ultrasonicForwardOffset: 0.145, // transducer face = ray origin
   ultrasonicHeight: 0.082, // above the carried package (top ≈ 0.058 m)
-  ultrasonicConeHalfAngleDeg: 15, // HC-SR04 effective beam ~30 deg total
+  // Beam half-angle and mounting yaw are runtime parameters (ultrasonicBeamHalfAngleDeg, ultrasonicMountYawDeg)
   // Gripper (front-mounted claw)
   gripperPivotForward: 0.15,
   gripperPivotLateral: 0.033,
   gripperJawLength: 0.075,
   packageSize: 0.05,
+  // Collision footprint (rectangle in the robot frame, metres from the axle midpoint)
+  footprintFront: 0.228, // jaw tips
+  footprintRear: 0.075, // rear deck + motor cans
+})
+
+/**
+ * HC-SR04 model. The beam is sampled with a horizontal fan of rays across the configured
+ * half-angle; an obstacle counts only where its height reaches into the cone at that
+ * distance. Readings below the blind zone are INVALID, beyond the range NO_ECHO.
+ */
+export const ULTRASONIC_MODEL = Object.freeze({
+  minRangeCm: 2, // blind zone: closer echoes cannot be timed reliably
+  rayStepDeg: 1, // angular spacing of the ray fan (≤ 3.5 cm gap at 2 m); one ray is always on-axis
+  resolutionCm: 0.1,
 })
 
 /** Warehouse layout (metres, ground-plane coordinates centred on the origin). */
@@ -124,6 +138,18 @@ export const PARAM_SCHEMA = Object.freeze({
     description: 'Resume once the echo is at least this far (hysteresis).' },
   ultrasonicRangeCm: { label: 'Ultrasonic range', unit: 'cm', min: 20, max: 400, step: 5, default: 200,
     description: 'Maximum echo distance; beyond this the sensor reports no echo.' },
+  ultrasonicBeamHalfAngleDeg: { label: 'Ultrasonic beam half-angle', unit: '°', min: 2, max: 30, step: 1, default: 15,
+    description: 'Half-angle of the detection cone (HC-SR04 ≈ 15°, i.e. a 30° beam).' },
+  ultrasonicMountYawDeg: { label: 'Ultrasonic mount yaw', unit: '°', min: -45, max: 45, step: 1, default: 0,
+    description: 'Sensor aim relative to the robot heading (positive = left).' },
+  ultrasonicIntervalMs: { label: 'Ultrasonic interval', unit: 'ms', min: 20, max: 200, step: 5, default: 60,
+    description: 'Measurement cycle (HC-SR04 datasheet recommends ≥ 60 ms).' },
+  ultrasonicNoiseCm: { label: 'Ultrasonic noise (σ)', unit: 'cm', min: 0, max: 5, step: 0.1, default: 0,
+    description: 'Gaussian distance noise; 0 = deterministic.' },
+  obstacleClearSamples: { label: 'Clear confirmations', unit: 'samples', min: 1, max: 10, step: 1, default: 3,
+    description: 'Consecutive valid readings at/over the clear distance needed to release an obstacle stop.' },
+  sensorFaultSamples: { label: 'Fault confirmations', unit: 'samples', min: 1, max: 10, step: 1, default: 2,
+    description: 'Consecutive invalid/failed readings that raise SENSOR_FAULT.' },
   sensorSampleIntervalMs: { label: 'Sensor sample interval', unit: 'ms', min: 5, max: 500, step: 5, default: 20,
     description: 'How often the virtual sensors are sampled.' },
   deliveryMarkerMs: { label: 'Marker dwell time', unit: 'ms', min: 100, max: 3000, step: 50, default: 600,
@@ -172,11 +198,33 @@ export function mergeConfig(config, patch) {
   return Object.freeze(validateRelations({ ...config, ...validated }))
 }
 
+/**
+ * Smallest safe obstacle stop distance (cm) for a configuration: braking distance from top
+ * speed (v²/2a), plus the distance covered during one ultrasonic cycle (worst-case reading
+ * age), plus how far the gripper jaws stick out ahead of the sensor face.
+ */
+export function requiredStopDistanceCm(config) {
+  const v = config.maxSpeed
+  const braking = (v * v) / (2 * config.motorDeceleration)
+  const latency = v * (config.ultrasonicIntervalMs / 1000)
+  const overhang = ROBOT_DIMENSIONS.footprintFront - ROBOT_DIMENSIONS.ultrasonicForwardOffset
+  return (braking + latency + overhang) * 100
+}
+
 /** Checks constraints between parameters that individual ranges cannot express. */
 export function validateRelations(config) {
   if (!(config.obstacleClearCm > config.obstacleThresholdCm)) {
     throw new Error(`obstacleClearCm (${config.obstacleClearCm}) must be greater than obstacleThresholdCm `
       + `(${config.obstacleThresholdCm}) so stop/resume has hysteresis`)
+  }
+  if (!(config.ultrasonicRangeCm > config.obstacleClearCm)) {
+    throw new Error(`ultrasonicRangeCm (${config.ultrasonicRangeCm}) must exceed obstacleClearCm `
+      + `(${config.obstacleClearCm}); otherwise obstacles inside the stop zone read as "no echo"`)
+  }
+  const needed = requiredStopDistanceCm(config)
+  if (config.obstacleThresholdCm < needed) {
+    throw new Error(`obstacleThresholdCm (${config.obstacleThresholdCm} cm) is below the stop distance needed `
+      + `(${needed.toFixed(1)} cm: braking at maxSpeed ${config.maxSpeed} m/s + sensor latency + jaw overhang)`)
   }
   if (!(config.linePresenceLevel > config.ldrThreshold)) {
     throw new Error(`linePresenceLevel (${config.linePresenceLevel}) must be greater than ldrThreshold `

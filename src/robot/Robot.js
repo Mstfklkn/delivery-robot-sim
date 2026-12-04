@@ -26,6 +26,17 @@ export class Robot {
     this.pose = validatePose(initialPose)
     this.body = Object.freeze({ v: 0, omega: 0 })
     this.odometer = 0 // total distance travelled by the axle midpoint (m)
+    this.collisionCheck = null
+    this.contact = null // id of the obstacle the robot is pressed against, if any
+  }
+
+  /**
+   * Installs a collision test: (pose) => { id, depth } | null. A step is rejected (and the
+   * wheels stall) if it would create contact or increase the penetration depth of an
+   * existing contact; moving out of contact is always allowed.
+   */
+  setCollisionCheck(check) {
+    this.collisionCheck = check
   }
 
   /** Applies a new (already validated) configuration without resetting motion state. */
@@ -50,6 +61,17 @@ export class Robot {
       this.config.wheelBase,
       dt,
     )
+    if (this.collisionCheck) {
+      const hit = this.collisionCheck(pose)
+      const current = hit ? this.collisionCheck(this.pose) : null
+      if (hit && (!current || hit.depth > current.depth + 1e-9)) {
+        this.contact = hit.id
+        this.motors.stall()
+        this.body = Object.freeze({ v: 0, omega: 0 })
+        return
+      }
+      this.contact = hit ? hit.id : null
+    }
     this.pose = Object.freeze(pose)
     this.body = Object.freeze({ v, omega })
     this.odometer += Math.abs(v) * dt
@@ -60,6 +82,7 @@ export class Robot {
     this.pose = validatePose(pose)
     this.body = Object.freeze({ v: 0, omega: 0 })
     this.odometer = 0
+    this.contact = null
     this.motors.reset()
     this.gripper.reset()
   }

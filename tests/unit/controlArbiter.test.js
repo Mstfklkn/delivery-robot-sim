@@ -16,7 +16,7 @@ describe('ControlArbiter', () => {
   it('rejects commands from a source that does not own the motors', () => {
     const m = motors()
     const arbiter = new ControlArbiter(m)
-    expect(arbiter.submit(CONTROL_MODES.AUTO, 200, 200)).toBe(false)
+    expect(arbiter.submit(CONTROL_MODES.AUTONOMOUS, 200, 200)).toBe(false)
     expect(m.left.command).toBe(0)
   })
 
@@ -24,10 +24,10 @@ describe('ControlArbiter', () => {
     const m = motors()
     const arbiter = new ControlArbiter(m)
     arbiter.submit(CONTROL_MODES.MANUAL, 200, 200)
-    arbiter.setMode(CONTROL_MODES.AUTO, 'test')
+    arbiter.setMode(CONTROL_MODES.AUTONOMOUS, 'test')
     expect([m.left.command, m.right.command]).toEqual([0, 0])
     expect(arbiter.submit(CONTROL_MODES.MANUAL, 200, 200)).toBe(false)
-    expect(arbiter.submit(CONTROL_MODES.AUTO, 150, 150)).toBe(true)
+    expect(arbiter.submit(CONTROL_MODES.AUTONOMOUS, 150, 150)).toBe(true)
     expect(m.left.command).toBe(150)
   })
 
@@ -35,10 +35,10 @@ describe('ControlArbiter', () => {
     const arbiter = new ControlArbiter(motors())
     const listener = vi.fn()
     arbiter.onModeChange(listener)
-    arbiter.setMode(CONTROL_MODES.AUTO, 'enable')
-    arbiter.setMode(CONTROL_MODES.AUTO, 'again') // no change => no event
+    arbiter.setMode(CONTROL_MODES.AUTONOMOUS, 'enable')
+    arbiter.setMode(CONTROL_MODES.AUTONOMOUS, 'again') // no change => no event
     expect(listener).toHaveBeenCalledTimes(1)
-    expect(listener).toHaveBeenCalledWith({ from: 'MANUAL', to: 'AUTO', reason: 'enable' })
+    expect(listener).toHaveBeenCalledWith({ from: 'MANUAL', to: 'AUTONOMOUS', reason: 'enable' })
   })
 
   it('rejects unknown modes and sources', () => {
@@ -52,10 +52,10 @@ describe('ControlArbiter.stop', () => {
   it('stops the motors whichever source owns them, without changing the owner', () => {
     const m = motors()
     const arbiter = new ControlArbiter(m)
-    arbiter.setMode(CONTROL_MODES.AUTO)
-    arbiter.submit(CONTROL_MODES.AUTO, 200, 200)
+    arbiter.setMode(CONTROL_MODES.AUTONOMOUS)
+    arbiter.submit(CONTROL_MODES.AUTONOMOUS, 200, 200)
     arbiter.stop('operator')
     expect([m.left.command, m.right.command]).toEqual([0, 0])
-    expect(arbiter.mode).toBe(CONTROL_MODES.AUTO)
+    expect(arbiter.mode).toBe(CONTROL_MODES.AUTONOMOUS)
   })
 })

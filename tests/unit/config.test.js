@@ -59,3 +59,19 @@ describe('LDR offset ranges (review)', () => {
     expect(validateParam('ldrLeftOffset', 0.018)).toBe(0.018)
   })
 })
+
+describe('ultrasonic / obstacle relations (review)', () => {
+  it('requires the sensor range to exceed the clear distance', () => {
+    expect(() => mergeConfig(DEFAULT_CONFIG, { obstacleThresholdCm: 50, obstacleClearCm: 60, ultrasonicRangeCm: 20 })).toThrow(/ultrasonicRangeCm/)
+    expect(() => mergeConfig(DEFAULT_CONFIG, { obstacleClearCm: 25, ultrasonicRangeCm: 20 })).toThrow(/ultrasonicRangeCm/)
+  })
+
+  it('requires the stop distance to cover braking distance, sensor latency and the jaw overhang', async () => {
+    const { requiredStopDistanceCm } = await import('../../src/utils/Constants.js')
+    expect(requiredStopDistanceCm(DEFAULT_CONFIG)).toBeLessThanOrEqual(DEFAULT_CONFIG.obstacleThresholdCm)
+    expect(() => mergeConfig(DEFAULT_CONFIG, { maxSpeed: 1.0 })).toThrow(/obstacleThresholdCm .* stop/)
+    expect(() => mergeConfig(DEFAULT_CONFIG, { obstacleThresholdCm: 10 })).toThrow(/obstacleThresholdCm/)
+    // A faster robot is accepted with a large enough stop distance
+    expect(() => mergeConfig(DEFAULT_CONFIG, { maxSpeed: 1.0, obstacleThresholdCm: 60, obstacleClearCm: 70 })).not.toThrow()
+  })
+})

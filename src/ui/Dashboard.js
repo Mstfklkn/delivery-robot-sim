@@ -15,17 +15,23 @@ const ADC_MAX = 1023
 
 const STATUS_TONE = Object.freeze({
   FOLLOWING: 'ok', SEARCHING: 'warn', AT_MARKER: 'accent', FAILED: 'danger', DISABLED: 'muted',
-  AUTO: 'ok', MANUAL: 'accent',
+  OBSTACLE_WAIT: 'warn', SENSOR_FAULT: 'danger',
+  AUTONOMOUS: 'ok', MANUAL: 'accent', ARDUINO: 'accent',
+  CLEAR: 'ok', INITIALIZING: 'muted', OBSTACLE_STOP: 'warn', EMERGENCY_STOP: 'danger',
 })
+const ULTRA_TONE = Object.freeze({ VALID: 'ok', NO_ECHO: 'muted', INVALID: 'warn', FAULT: 'danger' })
+/** Distance shown by the full width of the ultrasonic bar (cm). */
+const ULTRA_SCALE_CM = 50
 
 export class Dashboard {
   /**
-   * @param {{panel: HTMLElement, topbar: HTMLElement, overlay?: HTMLElement}} roots
+   * @param {{panel: HTMLElement, topbar: HTMLElement, overlay?: HTMLElement, app?: HTMLElement}} roots
    * @param {{onCommand: (name: string) => void, onParam?: (key: string, value: number) => void,
    *          onControllerMode?: (mode: string) => void}} handlers
    */
-  constructor({ panel, topbar, overlay }, { onCommand, onParam = () => {}, onControllerMode = () => {} }) {
+  constructor({ panel, topbar, overlay, app }, { onCommand, onParam = () => {}, onControllerMode = () => {} }) {
     panel.innerHTML = PANEL_HTML // static markup only — no simulation data interpolated
+    this.app = app ?? null
     this.bindings = new Map()
     for (const root of [panel, topbar, overlay].filter(Boolean)) {
       root.querySelectorAll('[data-bind]').forEach((el) => this.bindings.set(el.dataset.bind, el))
@@ -81,6 +87,56 @@ export class Dashboard {
     this.set('servoTarget', formatNumber(t.gripper.target, 0))
     this.set('gripperState', t.gripper.state)
     if (t.line) this.updateLine(t.line)
+    if (t.safety) this.updateSafety(t.safety)
+  }
+
+  updateSafety(safety) {
+    const { state, estop, ultrasonic: u, thresholds } = safety
+    this.setChip('safetyState', state, STATUS_TONE[state])
+    this.setChip('safetyStateCard', state, STATUS_TONE[state])
+    this.setChip('estopLatch', estop.latched ? 'LATCHED' : 'released', estop.latched ? 'danger' : 'muted')
+    this.setChip('controlSource', safety.controlSource ?? '—', STATUS_TONE[safety.controlSource])
+    this.set('blockedBy', safety.blockedBy ?? '—')
+    const banner = this.bindings.get('estopBanner')
+    if (banner && banner.hidden === estop.latched) banner.hidden = !estop.latched
+    if (this.app) {
+      this.app.classList.toggle('app--estop', estop.latched)
+      this.app.classList.toggle('app--obstacle', !estop.latched && state === 'OBSTACLE_STOP')
+      this.app.classList.toggle('app--fault', !estop.latched && (state === 'SENSOR_FAULT' || state === 'INITIALIZING'))
+    }
+
+    const status = u.status ?? '—'
+    this.set('ultraDistance', u.distanceCm === null ? (status === 'NO_ECHO' ? 'no echo' : '—') : `${formatNumber(u.distanceCm, 1)} cm`)
+    this.setChip('ultraStatus', status === 'NO_ECHO' ? 'NO ECHO' : status, ULTRA_TONE[status] ?? 'muted')
+    this.setChip('sensorValidity', status === 'VALID' || status === 'NO_ECHO' ? 'VALID' : status,
+      status === 'VALID' || status === 'NO_ECHO' ? 'ok' : ULTRA_TONE[status] ?? 'muted')
+    const obstacle = state === 'OBSTACLE_STOP' ? 'TOO CLOSE' : u.status === 'VALID' ? `DETECTED · ${u.hitId}` : 'NONE'
+    this.setChip('obstacleDetected', obstacle, state === 'OBSTACLE_STOP' ? 'danger' : u.status === 'VALID' ? 'warn' : 'muted')
+
+    const bar = this.bindings.get('ultraBar')
+    if (bar) {
+      const cm = u.distanceCm ?? ULTRA_SCALE_CM
+      bar.style.width = `${(Math.min(cm, ULTRA_SCALE_CM) / ULTRA_SCALE_CM) * 100}%`
+      bar.classList.toggle('is-stop', u.distanceCm !== null && cm <= thresholds.stopCm)
+      bar.classList.toggle('is-band', u.distanceCm !== null && cm > thresholds.stopCm && cm < thresholds.clearCm)
+    }
+    const tick = (key, cm) => {
+      const el = this.bindings.get(key)
+      if (el) el.style.left = `${(Math.min(cm, ULTRA_SCALE_CM) / ULTRA_SCALE_CM) * 100}%`
+    }
+    tick('ultraStopTick', thresholds.stopCm)
+    tick('ultraClearTick', thresholds.clearCm)
+    this.set('ultraStopCm', String(thresholds.stopCm))
+    this.set('ultraClearCm', String(thresholds.clearCm))
+    this.set('ultraScaleCm', String(ULTRA_SCALE_CM))
+
+    const event = safety.lastEvent
+    this.set('lastSafetyEvent', event ? `${formatSimTime(event.time)}  ${event.message}` : '—')
+    const eventEl = this.bindings.get('lastSafetyEvent')
+    if (eventEl) {
+      eventEl.classList.toggle('is-warn', event?.level === 'warn')
+      eventEl.classList.toggle('is-error', event?.level === 'error')
+    }
   }
 
   updateLine(line) {

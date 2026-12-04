@@ -7,13 +7,55 @@ const ROBOT_STATUS = `
   <section class="card">
     <h2 class="card__title">Robot status</h2>
     <dl class="kv">
-      <dt>Control mode</dt><dd><span class="chip" data-bind="mode">—</span></dd>
+      <dt>Control source</dt><dd><span class="chip" data-bind="mode">—</span></dd>
       <dt>Position x / y</dt><dd><span data-bind="x">—</span> / <span data-bind="y">—</span> m</dd>
       <dt>Heading</dt><dd><span data-bind="heading">—</span>°</dd>
       <dt>Linear velocity</dt><dd><span data-bind="v">—</span> m/s</dd>
       <dt>Angular velocity</dt><dd><span data-bind="omega">—</span> °/s</dd>
       <dt>Odometer</dt><dd><span data-bind="odometer">—</span> m</dd>
     </dl>
+  </section>`
+
+const SAFETY = `
+  <section class="card card--safety">
+    <h2 class="card__title">Safety <small>E-stop › obstacle › source › motors</small></h2>
+    <div class="btn-row">
+      <button class="btn btn--estop" data-command="estop">EMERGENCY STOP</button>
+      <button class="btn" data-command="resetEstop">Reset E-stop…</button>
+    </div>
+    <dl class="kv">
+      <dt>Safety state</dt><dd><span class="chip" data-bind="safetyStateCard">—</span></dd>
+      <dt>E-stop latch</dt><dd><span class="chip" data-bind="estopLatch">—</span></dd>
+      <dt>Control source</dt><dd><span class="chip" data-bind="controlSource">—</span></dd>
+      <dt>Blocked by</dt><dd><span class="mono" data-bind="blockedBy">—</span></dd>
+    </dl>
+    <div class="ultra">
+      <div class="motor__head">
+        <span class="motor__name">HC-SR04 <small class="mono dim">TRIG D12 · ECHO D13</small></span>
+        <span class="mono"><span data-bind="ultraDistance">—</span> <span class="chip chip--sm" data-bind="ultraStatus">—</span></span>
+      </div>
+      <div class="bar bar--ultra">
+        <div class="bar__fill bar__fill--ultra" data-bind="ultraBar"></div>
+        <div class="bar__tick" data-bind="ultraStopTick" title="stop distance"></div>
+        <div class="bar__tick bar__tick--clear" data-bind="ultraClearTick" title="resume distance"></div>
+      </div>
+      <div class="motor__foot mono">
+        <span>0</span>
+        <span>stop ≤ <span data-bind="ultraStopCm">15</span> · resume ≥ <span data-bind="ultraClearCm">20</span> cm</span>
+        <span><span data-bind="ultraScaleCm">50</span> cm</span>
+      </div>
+    </div>
+    <dl class="kv kv--tight">
+      <dt>Obstacle</dt><dd><span class="chip" data-bind="obstacleDetected">—</span></dd>
+      <dt>Sensor</dt><dd><span class="chip" data-bind="sensorValidity">—</span></dd>
+    </dl>
+    <p class="last-event" data-bind="lastSafetyEvent">—</p>
+    <div class="btn-row">
+      <button class="btn" data-command="placeObstacle">Place obstacle ahead</button>
+      <button class="btn" data-command="clearObstacles">Remove placed</button>
+      <button class="btn" data-command="toggleCart">Service cart</button>
+      <button class="btn" data-command="toggleFault">Sensor fault</button>
+    </div>
   </section>`
 
 const AUTONOMY = `
@@ -109,7 +151,8 @@ const CONTROLS = `
       <tr><td><kbd>Space</kbd></td><td>Stop</td><td><kbd>L</kbd></td><td>Line follow</td></tr>
       <tr><td><kbd>G</kbd></td><td>Gripper</td><td><kbd>R</kbd></td><td>Reset</td></tr>
       <tr><td><kbd>P</kbd></td><td>Pause</td><td><kbd>C</kbd></td><td>Camera</td></tr>
-      <tr><td><kbd>V</kbd></td><td>Sensor view</td><td></td><td></td></tr>
+      <tr><td><kbd>V</kbd></td><td>Sensor view</td><td><kbd>B</kbd></td><td>Place obstacle</td></tr>
+      <tr><td><kbd>Esc</kbd><kbd>X</kbd></td><td colspan="3"><strong class="danger">Emergency stop</strong> (latched — reset in the Safety panel)</td></tr>
     </table>
   </section>`
 
@@ -119,4 +162,4 @@ const EVENT_LOG = `
     <ol class="log" data-bind="log"></ol>
   </section>`
 
-export const PANEL_HTML = [ROBOT_STATUS, AUTONOMY, SENSORS, MOTORS, GRIPPER, PARAMETERS, CONTROLS, EVENT_LOG].join('')
+export const PANEL_HTML = [ROBOT_STATUS, SAFETY, AUTONOMY, SENSORS, MOTORS, GRIPPER, PARAMETERS, CONTROLS, EVENT_LOG].join('')

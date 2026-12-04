@@ -162,3 +162,52 @@ describe('pose integration accuracy', () => {
     expect(robot.pose.x).toBeCloseTo(0.5 * 0.6 * 0.25 * 0.25, 6)
   })
 })
+
+describe('Simulation hook priorities (Phase 3)', () => {
+  it('runs hooks by ascending priority, registration order within a priority', () => {
+    const robot = new Robot(DEFAULT_CONFIG, { x: 0, y: 0, theta: 0 })
+    const sim = new Simulation({ robot, fixedDt: 0.01 })
+    const order = []
+    sim.addStepHook(() => order.push('manual'), { priority: 30 })
+    sim.addStepHook(() => order.push('safety'), { priority: 10 })
+    sim.addStepHook(() => order.push('default-a'))
+    sim.addStepHook(() => order.push('autonomy'), { priority: 20 })
+    sim.addStepHook(() => order.push('default-b'))
+    sim.step()
+    expect(order).toEqual(['safety', 'autonomy', 'manual', 'default-a', 'default-b'])
+  })
+})
+
+describe('Robot collision constraint (Phase 3)', () => {
+  it('rejects a step that would move the robot into an obstacle and stalls the wheels', () => {
+    const robot = new Robot(FAST_MOTORS, { x: 0, y: 0, theta: 0 })
+    robot.setCollisionCheck((pose) => (pose.x > 0.1 ? { id: 'wall', depth: pose.x - 0.1 } : null))
+    const sim = new Simulation({ robot, fixedDt: 1 / 120 })
+    robot.motors.setCommands(255, 255)
+    runFor(sim, 2, 1 / 60)
+    expect(robot.pose.x).toBeLessThanOrEqual(0.1)
+    expect(robot.pose.x).toBeGreaterThan(0.09)
+    expect(robot.contact).toBe('wall')
+    expect(robot.motors.left.velocity).toBe(0)
+    robot.motors.setCommands(-255, -255) // backing away is allowed
+    runFor(sim, 0.5, 1 / 60)
+    expect(robot.pose.x).toBeLessThan(0.09)
+    expect(robot.contact).toBeNull()
+  })
+})
+
+describe('collision constraint while already in contact (review)', () => {
+  it('never lets the robot move deeper into an obstacle it already touches', () => {
+    const robot = new Robot(FAST_MOTORS, { x: 0, y: 0, theta: 0 })
+    // A wall whose penetration grows as the robot moves toward -x (a reversing robot)
+    robot.setCollisionCheck((pose) => (pose.x < 0.01 ? { id: 'wall', depth: 0.01 - pose.x } : null))
+    const sim = new Simulation({ robot, fixedDt: 1 / 120 })
+    robot.motors.setCommands(-200, -200)
+    runFor(sim, 2, 1 / 60)
+    expect(robot.pose.x).toBe(0) // started in contact: may not go deeper
+    expect(robot.contact).toBe('wall')
+    robot.motors.setCommands(200, 200) // moving out of the contact is allowed
+    runFor(sim, 0.5, 1 / 60)
+    expect(robot.pose.x).toBeGreaterThan(0.01)
+  })
+})

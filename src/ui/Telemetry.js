@@ -50,10 +50,28 @@ function lineTelemetry(line, config) {
   })
 }
 
+/** Ultrasonic / safety telemetry, or null when there is no safety system. */
+function safetyTelemetry(safety, arbiter, config) {
+  if (!safety) return null
+  const r = safety.latest
+  return Object.freeze({
+    state: safety.state,
+    obstacleState: safety.obstacle.state,
+    ultrasonic: Object.freeze({ status: r?.status ?? null, distanceCm: r?.distanceCm ?? null, hitId: r?.hitId ?? null }),
+    thresholds: Object.freeze({ stopCm: config.obstacleThresholdCm, clearCm: config.obstacleClearCm, rangeCm: config.ultrasonicRangeCm }),
+    estop: Object.freeze({ latched: safety.estop.latched, reason: safety.estop.reason, rejected: safety.estop.rejectedCount }),
+    controlSource: arbiter?.mode ?? null,
+    blockedBy: arbiter?.blockedBy ?? null,
+    sensorFault: safety.ultrasonic.fault,
+    lastEvent: safety.lastEvent,
+  })
+}
+
 /**
- * @param {{robot: object, sim: object, mode: string, fps?: number, line?: object}} source
+ * @param {{robot: object, sim: object, mode: string, fps?: number, line?: object,
+ *          safety?: object, arbiter?: object}} source
  */
-export function createTelemetrySnapshot({ robot, sim, mode, fps = 0, line = null }) {
+export function createTelemetrySnapshot({ robot, sim, mode, fps = 0, line = null, safety = null, arbiter = null }) {
   const { pose, body, config } = robot
   const heading = ((pose.theta * RAD_TO_DEG) % 360 + 360) % 360
   return Object.freeze({
@@ -74,5 +92,6 @@ export function createTelemetrySnapshot({ robot, sim, mode, fps = 0, line = null
       state: gripperState(robot.gripper),
     }),
     line: lineTelemetry(line, config),
+    safety: safetyTelemetry(safety, arbiter, config),
   })
 }

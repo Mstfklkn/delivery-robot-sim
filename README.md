@@ -19,10 +19,10 @@ npm run build
 |---|---|---|
 | 1 | Vite/Three.js, warehouse, robot model, differential drive, keyboard | **done** |
 | 2 | Track geometry, virtual LDRs, line following, marker detection | **done** |
-| 3 | Ultrasonic raycasting, obstacles, stop/resume | planned |
+| 3 | HC-SR04 ray casting, obstacles, obstacle stop/resume, safety arbitration, emergency stop | **done** |
 | 4 | Gripper package pickup/release | planned (servo + jaws already animate) |
 | 5 | State machine (IDLE … COMPLETE) | planned |
-| 6 | Full dashboard & telemetry | partial (status, line following, LDRs, motors, gripper, parameters, log) |
+| 6 | Full dashboard & telemetry | partial (status, safety, line following, LDRs, motors, gripper, parameters, log) |
 | 7 | Mission scenario tests | planned |
 | 8 | Arduino adapter (`S:` `E:` `D:` `H` protocol) | planned |
 
@@ -32,17 +32,75 @@ npm run build
 |---|---|---|---|
 | `W` / `↑` | forward | `S` / `↓` | reverse |
 | `A` / `←` | turn left (pivot, or arc while driving) | `D` / `→` | turn right |
-| `L` | start / stop line following | `Space` | stop (also leaves AUTO) |
-| `G` | gripper open/close | `R` | reset to the START station |
-| `P` | pause / resume | `V` | sensor visuals (LDR spots + ultrasonic cone) |
+| `L` | start / stop line following | `Space` | ordinary stop (not latched; leaves AUTONOMOUS) |
+| **`Esc` / `X`** | **EMERGENCY STOP (latched)** | `B` | place a test obstacle 45 cm ahead |
+| `G` | gripper open/close | `R` | reset to the START station (does not clear an E-stop) |
+| `P` | pause / resume | `V` | sensor visuals (LDR spots, ultrasonic cone + echo ray) |
 | `C` | camera: follow → free → chase → top | | |
 
-**Control modes.** Exactly one source owns the motors (`ControlArbiter`): `MANUAL`
-(keyboard) or `AUTO` (line follower). Commands from the other source are rejected, so the
-two can never fight; every mode change stops the motors first. Drive keys pressed in AUTO
-are ignored with a log warning — press `Space` or `L` to take over. This is a basic
-arbitration layer, not the final safety architecture: obstacle interlocks and a latched
-emergency stop arrive with the Phase 3 safety supervisor.
+There is deliberately **no keyboard shortcut to reset the emergency stop**: use
+"Reset E-stop…" in the Safety panel and confirm the dialog.
+
+## Safety architecture (Phase 3)
+
+Every motor command takes one path — `ControlArbiter.submit()` — and nothing else writes to
+the motors (a test scans the source to enforce it). Priority, highest first:
+
+| # | Layer | Blocks | Released by |
+|---|---|---|---|
+| 1 | **Emergency stop** (`safety/EmergencyStopController.js`) | every non-zero command from every source | explicit, confirmed reset only — and then each source must send a neutral command (or be re-selected) before it can drive |
+| 2 | **Obstacle safety** (`safety/ObstacleSafetyController.js`) | every non-zero command while `INITIALIZING`, `OBSTACLE_STOP` or `SENSOR_FAULT` | automatically, after `obstacleClearSamples` consecutive valid clear readings |
+| 3 | **Control source** (`robot/ControlArbiter.js`) | commands from any source except the owner: `MANUAL`, `AUTONOMOUS` or `ARDUINO` | a mode change (motors stop first) |
+| 4 | **Motor controller** (`robot/Motors.js`) | — | — |
+
+A lower layer can never override a higher stop. The owner's last request is re-checked every
+120 Hz step, so a new stop takes effect immediately. While the E-stop is latched only
+`MANUAL` may be selected; activating it also stops the line follower, and resetting it
+restarts nothing.
+
+**Obstacle stop / resume** (defaults): an echo at **≤ 15 cm → `OBSTACLE_STOP`**; between 15 and
+20 cm the state is kept (hysteresis); **≥ 20 cm or no echo** counts as one clear confirmation,
+and 3 consecutive confirmations release the stop. `INVALID` and `FAULT` readings reset the count
+and are never treated as a clear path; they feed a leaky fault score (+1 per bad reading,
+−0.5 per good one, capped) that raises `SENSOR_FAULT` at 2 — so intermittent faults are caught
+too, while a single glitch is forgiven. An echo inside
+the 2 cm blind zone stops immediately. At start-up motion is blocked (`INITIALIZING`) until the
+sensor has confirmed a clear path. The obstacle stop applies to manual, autonomous and Arduino
+control alike, and blocks reverse too.
+
+**Line-follower states**: `OBSTACLE_WAIT` / `SENSOR_FAULT` hold the robot with the line-following
+context preserved (FOLLOWING or SEARCHING, controller mode, timers frozen); when the path clears it
+resumes only if `AUTONOMOUS` is still selected. Allowed transitions are listed in
+`FOLLOWER_TRANSITIONS` (`robot/LineFollower.js`); any other transition throws.
+
+**HC-SR04 model** (`sensors/Ultrasonic.js`): transducer face 0.145 m ahead of the axle,
+0.082 m above the floor, aimed `ultrasonicMountYawDeg` off the heading. Each measurement
+(every `ultrasonicIntervalMs`, 60 ms) casts a fan of horizontal rays 1° apart across
+± `ultrasonicBeamHalfAngleDeg` (15°) against the obstacle geometry; an obstacle counts only where
+its height reaches into the cone at that distance. The nearest echo within `ultrasonicRangeCm`
+is reported with status `VALID`, `NO_ECHO`, `INVALID` (blind zone / impossible value) or `FAULT`
+(injected sensor failure). The robot is not part of the obstacle geometry, so it can never echo
+itself; invisible obstacles are ignored. Optional seeded noise (`ultrasonicNoiseCm`, off).
+
+**Obstacles** (`environment/ObstacleField.js`, `DEFAULT_OBSTACLES` in `routes.js`): boxes and
+cylinders standing on the floor, including a service cart that crosses the main line at walking
+pace and makes the robot wait. The 3D meshes are built from the same shapes, and a test checks
+that Three.js ray casts against them agree with the sensor's own calculation. Moving
+obstacles wait rather than drive into the robot (and may always move away from it). The robot
+itself has a collision footprint: a step that would create contact, or deepen an existing
+contact, is rejected and the wheels stall — so it can never be driven through an obstacle, even
+one its forward-facing sensor cannot see.
+
+**Configuration interlocks** (`validateRelations`): `ultrasonicRangeCm` must exceed
+`obstacleClearCm` (otherwise an obstacle inside the stop zone would read "no echo"), and
+`obstacleThresholdCm` must be at least `requiredStopDistanceCm()` = braking distance at
+`maxSpeed` (v²/2·deceleration) + travel during one ultrasonic cycle + the 8.3 cm jaw overhang
+(13.9 cm with the defaults). Unsafe combinations are rejected and the slider snaps back.
+
+**Arduino** (`hardware/ArduinoControlSource.js`): an interface only. Future serial or bridge
+input must enter through it, so it is subject to the same ownership and safety rules; no serial
+communication is implemented. A command watchdog drops a held ARDUINO command after 300 ms
+without an update, so a dead link cannot keep the motors running.
 
 Mouse: drag to orbit, scroll to zoom, right-drag to pan (follow/free camera).
 
@@ -132,24 +190,36 @@ max sensor-to-line error 6.1 mm; PID in 30.8 s with 3.1 mm; at full PWM, PID tak
 | `gripperOpenDeg` / `gripperClosedDeg` | 25° / 90° | 0–180 | servo positions |
 | `servoSpeedDegPerSec` | 150 °/s | 30–1000 | servo slew rate |
 
+| `ultrasonicBeamHalfAngleDeg` | 15° | 2–30 | half-angle of the detection cone |
+| `ultrasonicMountYawDeg` | 0° | −45–45 | sensor aim relative to the heading |
+| `ultrasonicIntervalMs` | 60 ms | 20–200 | measurement cycle |
+| `ultrasonicNoiseCm` | 0 | 0–5 | Gaussian distance noise σ |
+| `obstacleClearSamples` | 3 | 1–10 | valid clear readings needed to release an obstacle stop |
+| `sensorFaultSamples` | 2 | 1–10 | invalid/failed readings that raise `SENSOR_FAULT` |
+
 All values are validated (`validateParam`, `mergeConfig`, plus cross-field checks such as
 `obstacleClearCm > obstacleThresholdCm` and `linePresenceLevel > ldrThreshold`); the config
-object is frozen. Obstacle and ultrasonic parameters are consumed from Phase 3.
+object is frozen.
 
 ## Architecture
 
 ```
 src/
-  main.js                 wiring + render loop
+  main.js                 rendering, input and dashboard wiring + render loop
+  app/commands.js         operator commands (stop, E-stop, reset, obstacles, …)
+  simulation/World.js     builds the headless world + explicit hook order (also used by tests)
+  safety/                 SafetySystem, EmergencyStopController, ObstacleSafetyController
+  hardware/               ArduinoControlSource (interface only)
   simulation/Physics.js   pure kinematics            Simulation.js  fixed-step loop + step hooks
   robot/Robot.js          headless physical state     Motors.js      DC motor + L293D driver
   robot/Gripper.js        servo + jaw linkage         RobotController.js  control policies
   robot/RobotModel.js     Three.js meshes (view only) parts.js       component builders
   robot/LineFollower.js   SIMPLE/PID controller       ControlArbiter.js  motor ownership
   simulation/LineFollowingSystem.js  sensor sampling + marker + follower (step hook)
-  sensors/                LDR (virtual line sensors), MarkerDetector
-  environment/            TrackGeometry, routes, TrackMesh, Warehouse, procedural textures
-  render/                 SceneRenderer (lights, camera modes), coords, indicator colours
+  sensors/                LDR, MarkerDetector, Ultrasonic (HC-SR04)
+  environment/            TrackGeometry, routes, TrackMesh, ObstacleField, ObstacleMeshes, Warehouse, textures
+  simulation/geometry2d.js  allocation-free ray / box / circle intersection tests
+  render/                 SceneRenderer, EchoVisual, coords, indicator colours
   ui/                     Dashboard, panels, ParameterPanel, Controls, Telemetry, format
   utils/                  Constants (config schema), Logger (sim-time event log)
 ```
@@ -168,6 +238,20 @@ rendering reads state and never writes it back.
 * Following at a very low base speed (≲ PWM 30) can keep both sensors black on the
   intersection for ≥ 600 ms and count it as a marker — inherent to the 600 ms rule.
 * An `ldrThreshold` above ≈ 550 makes concrete read black; keep the threshold below the
-  floor reading when the robot can leave the mat. Leaving the mat stops the robot (line
-  lost → FAILED); the physical work-cell boundary interlock comes with Phase 3.
+  floor reading when the robot can leave the mat. In autonomous mode leaving the mat stops
+  the robot (line lost → FAILED). **There is no work-cell boundary interlock yet** (it was
+  mentioned for Phase 3 but is not part of the Phase 3 spec): a manually driven robot can
+  leave the mat; only obstacles stop it.
+* The obstacle stop blocks *all* motion, including reverse. A manually driven robot stopped
+  in front of a static obstacle stays there until the obstacle is removed or the robot is
+  reset (R).
+* The ultrasonic beam is a horizontal ray fan (1° apart, ≤ 3.5 cm gap at 2 m) with a vertical
+  cone check — no reflections, angle-of-incidence losses or cross-talk. Very thin objects
+  between rays at long range may be missed.
+* Stopping position depends on speed: at the default line-following speed the robot stops
+  ≈ 12–14 cm from the obstacle. The stop-distance interlock assumes head-on approach at
+  `maxSpeed`; an obstacle entering the beam from the side (e.g. the cart) can appear closer
+  than that, in which case the collision constraint is the last line of defence.
+* The collision constraint stops the robot instantly (no impact dynamics or bounce).
+* The ARDUINO source is an interface only (no serial transport).
 * Sensor offsets and the presence logic assume the 20 mm tape of the default route.

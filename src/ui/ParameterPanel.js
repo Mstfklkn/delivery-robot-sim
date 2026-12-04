@@ -9,6 +9,8 @@ import { PARAM_SCHEMA } from '../utils/Constants.js'
 export const DASHBOARD_PARAMS = Object.freeze([
   'lineBasePwm', 'lineSteerPwm', 'ldrThreshold', 'pidKp', 'pidKi', 'pidKd',
   'deliveryMarkerMs', 'ldrNoise', 'sensorSampleIntervalMs',
+  'obstacleThresholdCm', 'obstacleClearCm', 'ultrasonicRangeCm', 'ultrasonicBeamHalfAngleDeg',
+  'ultrasonicMountYawDeg', 'ultrasonicNoiseCm',
 ])
 
 function decimals(step) {

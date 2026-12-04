@@ -102,3 +102,21 @@ describe('KeyboardControls stop latch', () => {
     expect(keys.isDriving).toBe(true)
   })
 })
+
+describe('Phase 3 key bindings', () => {
+  it('Esc and X trigger the emergency stop; Space stays an ordinary stop', () => {
+    const target = fakeTarget()
+    const onAction = vi.fn()
+    new KeyboardControls(target, { onAction })
+    target.fire('keydown', { code: 'Escape' })
+    target.fire('keydown', { code: 'KeyX' })
+    target.fire('keydown', { code: 'Space' })
+    target.fire('keydown', { code: 'KeyB' })
+    expect(onAction.mock.calls).toEqual([['estop'], ['estop'], ['stop'], ['placeObstacle']])
+  })
+
+  it('has no keyboard shortcut that resets the emergency stop', async () => {
+    const { KEY_ACTIONS } = await import('../../src/ui/Controls.js')
+    expect(Object.values(KEY_ACTIONS)).not.toContain('resetEstop')
+  })
+})
