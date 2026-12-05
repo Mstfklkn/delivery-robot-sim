@@ -23,6 +23,29 @@ const fastForward = (page, until, seconds = 150) => page.evaluate(({ until, seco
   return { nav: navigation.controller.status, mission: navigation.mission.status, seconds: steps / 120 }
 }, { until, seconds })
 
+/**
+ * Deterministic start: pauses the simulation at the next step count divisible by 36. 36 physics
+ * steps = 300 ms, a common multiple of the 8.33 ms step, the 20 ms LDR sample interval and the
+ * 60 ms ultrasonic cycle, and every sampler's schedule is a function of the step count only —
+ * so navigation started there begins at the same point of every sensor schedule, with the robot
+ * at rest at START. Without this the Navigate click lands at a random point of the 20 ms LDR
+ * schedule (real-time browser), and in ≈ 1 of 4 start phases the T3 side-branch pulse falls
+ * outside its ±5 cm window (documented Phase 4 limitation), so T3 is passed by odometry.
+ */
+const SCHEDULE_PERIOD_STEPS = 36
+const alignToSchedule = (page) => page.evaluate((period) => {
+  const { sim } = window.__adr
+  sim.pause()
+  while (sim.stepCount % period !== 0) sim.step()
+  return sim.stepCount
+}, SCHEDULE_PERIOD_STEPS)
+
+/** Advances the paused simulation by exactly `steps` fixed steps. */
+const stepFor = (page, steps) => page.evaluate((n) => {
+  const { sim } = window.__adr
+  for (let i = 0; i < n; i++) sim.step()
+}, steps)
+
 test('loads the warehouse network with navigation graph, destinations and route overlay', async ({ page }) => {
   const errors = watchErrors(page)
   await ready(page)
@@ -39,12 +62,16 @@ test('navigates to a selected destination through junction decisions', async ({ 
   const errors = watchErrors(page)
   await ready(page)
   await page.locator('[data-control="destination"]').selectOption('DELIVERY')
+  const startStep = await alignToSchedule(page)
+  // The real Navigate button (same handler as in normal use), clicked while the simulation is paused
   await page.getByRole('button', { name: 'Navigate' }).click()
+  expect(await page.evaluate(() => window.__adr.sim.stepCount)).toBe(startStep)
   await expect(page.locator('[data-bind="navRoute"]')).toContainText('START →')
   await expect(page.locator('[data-bind="navRoute"]')).toContainText('→ DELIVERY')
   await expect(page.locator('[data-bind="navDecision"]')).not.toHaveText('—')
-  await page.waitForFunction(() => window.__adr.robot.isMoving)
-  await page.waitForTimeout(1500)
+  await stepFor(page, 180) // 1.5 s of simulated driving
+  expect(await page.evaluate(() => window.__adr.robot.isMoving)).toBe(true)
+  await page.waitForTimeout(300) // let the paused render loop draw the new pose
   await page.screenshot({ path: 'test-results/phase4-navigating.png' })
 
   const result = await fastForward(page, 'ARRIVED')

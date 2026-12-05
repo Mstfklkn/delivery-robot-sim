@@ -14,7 +14,7 @@
           <span class="brand__logo" aria-hidden="true"></span>
           <div>
             <h1 class="brand__title">ADR-1 Autonomous Delivery Robot</h1>
-            <p class="brand__sub">Autonomous navigation · Phase 4</p>
+            <p class="brand__sub">Autonomous pickup &amp; delivery · Phase 5</p>
           </div>
         </div>
         <div class="topbar__stats mono">
@@ -31,6 +31,9 @@
         <section id="viewport" class="viewport" aria-label="3D simulation view">
           <div class="viewport__overlay viewport__overlay--tl">
             <span class="chip" data-bind="cameraChip">camera: follow</span>
+          </div>
+          <div class="viewport__overlay viewport__overlay--tr">
+            <ol class="progress progress--overlay" data-bind="missionProgressOverlay" aria-label="Mission progress"></ol>
           </div>
           <div class="estop-banner" data-bind="estopBanner" role="alert" hidden>
             EMERGENCY STOP — LATCHED<small>All motor output is zero. Reset in the Safety panel.</small>

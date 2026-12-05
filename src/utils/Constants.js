@@ -32,6 +32,13 @@ export const ROBOT_DIMENSIONS = Object.freeze({
   gripperPivotLateral: 0.033,
   gripperJawLength: 0.075,
   packageSize: 0.05,
+  // Gripper contact geometry (Phase 5), derived from the jaw meshes in robot/parts.js:
+  // inner rubber-pad face 8.2 mm inside the pivot line, backstop plate face, jaw-tip hooks
+  jawInnerFace: 0.0082,
+  jawOuterFace: 0.003,
+  jawHookStart: 0.0715, // along the jaw from its pivot
+  jawHookInnerFace: 0.01625,
+  backstopForward: 0.1635, // front face of the package-holder backstop (axle frame)
   // Collision footprint (rectangle in the robot frame, metres from the axle midpoint)
   footprintFront: 0.228, // jaw tips
   footprintRear: 0.075, // rear deck + motor cans
@@ -170,6 +177,20 @@ export const PARAM_SCHEMA = Object.freeze({
     description: 'Servo angle for the closed gripper.' },
   servoSpeedDegPerSec: { label: 'Servo speed', unit: '°/s', min: 30, max: 1000, step: 10, default: 150,
     description: 'Servo slew rate (SG90 is ~600 °/s unloaded; slowed for visibility).' },
+  robotMassKg: { label: 'Robot mass', unit: 'kg', min: 0.2, max: 3, step: 0.05, default: 0.55,
+    description: 'Unladen robot mass; a payload scales acceleration and braking by m / (m + payload).' },
+  payloadCapacityKg: { label: 'Payload capacity', unit: 'kg', min: 0, max: 2, step: 0.01, default: 0.25,
+    description: 'Structural payload limit. The usable limit is also capped by grip force and the safe stop distance.' },
+  gripperForceN: { label: 'Grip force', unit: 'N', min: 0.5, max: 20, step: 0.1, default: 3,
+    description: 'Clamping force of each jaw once it stalls on a package (SG90 holding torque through the linkage).' },
+  pickupRetries: { label: 'Pickup retries', unit: 'tries', min: 0, max: 5, step: 1, default: 2,
+    description: 'Extra pickup attempts after a failed grasp before the pickup is declared failed.' },
+  pickupApproachPwm: { label: 'Docking speed', unit: 'PWM', min: 40, max: 200, step: 1, default: 90,
+    description: 'Maximum duty while positioning at a pickup or delivery station.' },
+  packageHandlingTimeoutMs: { label: 'Handling timeout', unit: 'ms', min: 2000, max: 60000, step: 500, default: 15000,
+    description: 'One pickup attempt or delivery must finish within this time (e.g. jaws jammed). A safety hold pauses it: the robot waits, as in Phase 3.' },
+  deliveryBackoffCm: { label: 'Delivery back-off', unit: 'cm', min: 8, max: 30, step: 1, default: 10,
+    description: 'How far the robot reverses after releasing a package, so the jaws clear it before turning.' },
 })
 
 /** Default configuration, derived from the schema. */
@@ -228,6 +249,31 @@ export function requiredStopDistanceCm(config) {
  */
 export function effectiveStandoffCm(config) {
   return Math.max(config.navStandoffCm, config.obstacleClearCm + 5)
+}
+
+/** Gravity (m/s²) and the rubber-pad friction coefficient of the gripper jaws. */
+export const GRAVITY = 9.81
+export const JAW_FRICTION = 0.8
+
+/** Acceleration and braking scale with total moving mass (same motor force, more mass). */
+export function payloadAccelerationFactor(config, payloadKg) {
+  return config.robotMassKg / (config.robotMassKg + Math.max(0, payloadKg))
+}
+
+/**
+ * Heaviest payload (kg) the robot may carry with this configuration: the structural
+ * capacity, what two friction-loaded jaws can hold (2·μ·F / g), and the mass at which
+ * braking from top speed would no longer fit inside the obstacle stop distance.
+ */
+export function maxPayloadKg(config) {
+  const grip = (2 * JAW_FRICTION * config.gripperForceN) / GRAVITY
+  const v = config.maxSpeed
+  const latency = v * (config.ultrasonicIntervalMs / 1000)
+  const overhang = ROBOT_DIMENSIONS.footprintFront - ROBOT_DIMENSIONS.ultrasonicForwardOffset
+  const brakingBudget = config.obstacleThresholdCm / 100 - latency - overhang
+  // braking = v² / (2·decel·M/(M+m)) ≤ budget  →  m ≤ M·(2·decel·budget / v² − 1)
+  const braking = brakingBudget > 0 ? config.robotMassKg * ((2 * config.motorDeceleration * brakingBudget) / (v * v) - 1) : 0
+  return Math.max(0, Math.min(config.payloadCapacityKg, grip, braking))
 }
 
 /** Checks constraints between parameters that individual ranges cannot express. */

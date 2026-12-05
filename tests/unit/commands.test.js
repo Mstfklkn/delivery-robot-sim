@@ -196,3 +196,44 @@ describe('navigation commands (Phase 4)', () => {
     expect(w.logger.entries.some((e) => /No mission defined/.test(e.message))).toBe(true)
   })
 })
+
+describe('package commands (Phase 5)', () => {
+  it('createPackage, startDelivery, resetMission and the jaw buttons go through the package system', async () => {
+    const { SCENES } = await import('../../src/environment/routes.js')
+    const scene = SCENES.network
+    const w = createWorld({ route: scene.route, obstacles: scene.obstacles, mission: scene.mission, packages: scene.packages })
+    const ui = {
+      keyboard: { releaseAll: vi.fn() },
+      model: new RobotModel(w.robot.config),
+      view: { jumpTo: vi.fn(), cycleCameraMode: vi.fn() },
+      dashboard: { selectedPackage: 'PKG-1', selectedPackageDestination: 'DELIVERY', setCameraMode: vi.fn(), clearLog: vi.fn() },
+      confirm: () => true,
+    }
+    const commands = createCommands(w, ui)
+    const run = (seconds) => { for (let i = 0; i < Math.round(seconds * 120); i++) w.sim.step() }
+    run(0.3)
+    commands.gripperClose()
+    expect(w.robot.gripper.isCommandedClosed).toBe(true)
+    commands.gripperOpen()
+    expect(w.robot.gripper.isCommandedClosed).toBe(false)
+    commands.createPackage() // the slot is taken by PKG-1
+    expect(w.packages.registry.packages).toHaveLength(1)
+
+    commands.startDelivery()
+    expect(w.navigation.mission.state).toBe('NAVIGATING_TO_PICKUP')
+    expect(w.arbiter.mode).toBe('AUTONOMOUS')
+    commands.gripper() // the mission owns the gripper
+    expect(w.packages.lastRefusal).toMatch(/mission controls the gripper/)
+    run(1)
+    commands.resetMission()
+    expect(w.navigation.mission.state).toBe('IDLE')
+    expect(w.arbiter.mode).toBe('MANUAL')
+
+    commands.startMission() // the scene's mission is the package delivery
+    expect(w.navigation.mission.state).toBe('NAVIGATING_TO_PICKUP')
+    run(1)
+    commands.reset() // scene reset restores the robot and the package layout
+    expect(w.navigation.mission.state).toBe('IDLE')
+    expect(w.packages.registry.get('PKG-1').state).toBe('AVAILABLE')
+  })
+})

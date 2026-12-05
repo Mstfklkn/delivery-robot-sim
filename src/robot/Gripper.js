@@ -5,6 +5,11 @@
  * library and slews toward the target at a finite rate. A simple linkage converts the
  * servo angle into the claw-jaw yaw: at gripperClosedDeg the jaws are parallel (gripping),
  * at gripperOpenDeg they are spread open.
+ *
+ * Phase 5 contact model: when the jaws close on a package, the package is a mechanical stop
+ * (setObstruction): the servo cannot travel past the angle at which the pads touch it and
+ * stalls there, holding the package with gripperForceN. halt() freezes a movement in
+ * progress (Emergency Stop) but never loosens a grip.
  */
 import { rampToward } from '../simulation/Physics.js'
 
@@ -14,10 +19,25 @@ const ARRIVAL_TOLERANCE_DEG = 0.5
 /** Jaw yaw per degree of servo travel away from the closed position (linkage ratio). */
 const LINKAGE_RATIO = 0.6
 
+/** Jaw yaw (rad, 0 = parallel) produced by a servo angle. */
+export function jawYawForServo(config, deg) {
+  return (Math.max(0, config.gripperClosedDeg - deg) * LINKAGE_RATIO * Math.PI) / 180
+}
+
+/** Servo angle that produces a jaw yaw (rad). Inverse of jawYawForServo. */
+export function servoForJawYaw(config, yaw) {
+  return config.gripperClosedDeg - (yaw * 180) / (Math.PI * LINKAGE_RATIO)
+}
+
+export const GRIPPER_STATES = Object.freeze({
+  OPEN: 'OPEN', OPENING: 'OPENING', CLOSING: 'CLOSING', CLOSED: 'CLOSED', HOLDING: 'HOLDING', STOPPED: 'STOPPED',
+})
+
 export class Servo {
   constructor({ initialDeg, speedDegPerSec }) {
     this.speedDegPerSec = speedDegPerSec
     this.state = Object.freeze({ angle: initialDeg, target: initialDeg })
+    this.limitDeg = null // mechanical stop while increasing the angle (an object between the jaws)
   }
 
   /** Commands a new target angle (clamped to 0–180°). */
@@ -35,8 +55,18 @@ export class Servo {
   }
 
   update(dt) {
-    const angle = rampToward(this.state.angle, this.state.target, this.speedDegPerSec * dt)
-    this.state = Object.freeze({ ...this.state, angle })
+    const previous = this.state.angle
+    let angle = rampToward(previous, this.state.target, this.speedDegPerSec * dt)
+    const limit = this.limitDeg
+    // Blocked by an object: stall at the contact angle (never jump back if already past it)
+    if (limit !== null && angle > limit && this.state.target > limit) angle = Math.max(limit, Math.min(previous, angle))
+    if (angle !== previous) this.state = Object.freeze({ ...this.state, angle })
+  }
+
+  /** True when the servo pushes against its mechanical stop (commanded beyond it). */
+  get isStalled() {
+    return this.limitDeg !== null && this.state.target > this.limitDeg + ARRIVAL_TOLERANCE_DEG
+      && this.state.angle >= this.limitDeg - ARRIVAL_TOLERANCE_DEG
   }
 
   get angle() { return this.state.angle }
@@ -52,10 +82,13 @@ export class Gripper {
   }
 
   applyConfig(config) {
-    const wasClosing = this.servo.target === this.config.gripperClosedDeg
+    const target = this.servo.target
+    const wasClosing = target === this.config.gripperClosedDeg
+    const wasOpening = target === this.config.gripperOpenDeg
     this.config = config
     this.servo.speedDegPerSec = config.servoSpeedDegPerSec
-    this.servo.write(wasClosing ? config.gripperClosedDeg : config.gripperOpenDeg)
+    // A halted (E-stop) position is kept: a parameter change must never move the jaws
+    this.servo.write(wasClosing ? config.gripperClosedDeg : wasOpening ? config.gripperOpenDeg : target)
   }
 
   open() { this.servo.write(this.config.gripperOpenDeg) }
@@ -66,6 +99,50 @@ export class Gripper {
   reset() {
     this.servo.speedDegPerSec = this.config.servoSpeedDegPerSec
     this.servo.reset(this.config.gripperOpenDeg)
+    this.servo.limitDeg = null
+  }
+
+  /**
+   * Contact stop for the closing jaws: the servo angle at which the pads touch an object
+   * between them (null = nothing between the jaws).
+   */
+  setObstruction(deg) {
+    this.servo.limitDeg = deg === null || deg === undefined ? null : Math.min(deg, this.config.gripperClosedDeg + 1)
+  }
+
+  get obstructionDeg() { return this.servo.limitDeg }
+
+  /** Jaws commanded closed and pressing on an object (the servo stalls at the contact angle). */
+  get isHolding() {
+    const limit = this.servo.limitDeg
+    return this.isCommandedClosed && limit !== null && this.servo.angle >= limit - ARRIVAL_TOLERANCE_DEG
+  }
+
+  /** Clamping force on the held object (N); zero unless holding. */
+  gripForce() {
+    return this.isHolding ? this.config.gripperForceN : 0
+  }
+
+  /**
+   * Freezes a movement in progress where it is (Emergency Stop). A gripper that is holding
+   * an object keeps its holding torque: stopping must never drop a package.
+   * @returns {boolean} true if a movement was stopped
+   */
+  halt() {
+    if (this.isHolding || !this.servo.isMoving) return false
+    this.servo.write(this.servo.angle)
+    return true
+  }
+
+  get state() {
+    if (this.isHolding) return GRIPPER_STATES.HOLDING
+    if (this.isClosed) return GRIPPER_STATES.CLOSED
+    if (this.isOpen) return GRIPPER_STATES.OPEN
+    const target = this.servo.target
+    if (target !== this.config.gripperClosedDeg && target !== this.config.gripperOpenDeg && !this.servo.isMoving) {
+      return GRIPPER_STATES.STOPPED
+    }
+    return this.isCommandedClosed ? GRIPPER_STATES.CLOSING : GRIPPER_STATES.OPENING
   }
 
   get isCommandedClosed() { return this.servo.target === this.config.gripperClosedDeg }
@@ -82,7 +159,6 @@ export class Gripper {
 
   /** Yaw of each jaw away from parallel (rad). 0 = closed/parallel, positive = spread open. */
   get jawYaw() {
-    const degFromClosed = Math.max(0, this.config.gripperClosedDeg - this.servo.angle)
-    return (degFromClosed * LINKAGE_RATIO * Math.PI) / 180
+    return jawYawForServo(this.config, this.servo.angle)
   }
 }

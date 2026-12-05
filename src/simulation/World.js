@@ -6,14 +6,19 @@
  * Per fixed step, hooks run in this explicit order:
  *   WORLD (0)     moving obstacles advance (yielding to the robot)
  *   SAFETY (10)   ultrasonic sample → obstacle controller; E-stop; arbiter.enforce()
- *   AUTONOMY (20) LDR sample → marker → line follower → arbiter.submit(AUTONOMOUS)
+ *   AUTONOMY (20) LDR sample → marker → navigation / pickup / delivery → arbiter.submit(AUTONOMOUS)
+ *   PACKAGES (25) gripper ↔ package contact: release, squeeze, servo contact stop
  *   MANUAL (30)   keyboard → arbiter.submit(MANUAL)            (registered by main.js)
- *   then Robot.update (motors → kinematics → collision constraint)
+ *   then Robot.update (motors, gripper servo → kinematics → collision constraint)
  */
 import { buildTrack } from '../environment/TrackGeometry.js'
 import { ObstacleField, footprintBox, footprintContact, shapeOverlapsBox } from '../environment/ObstacleField.js'
 import { DEFAULT_ROUTE, DEFAULT_OBSTACLES } from '../environment/routes.js'
 import { NavigationSystem } from '../navigation/NavigationSystem.js'
+import { PackageSystem } from '../packages/PackageSystem.js'
+import { SensingScene } from '../packages/PackageRegistry.js'
+import { DeliveryMissionManager } from '../packages/DeliveryMission.js'
+import { EMPTY_PACKAGE_LAYOUT } from '../packages/layouts.js'
 import { Robot } from '../robot/Robot.js'
 import { ControlArbiter } from '../robot/ControlArbiter.js'
 import { ArduinoControlSource } from '../hardware/ArduinoControlSource.js'
@@ -23,7 +28,7 @@ import { LineFollowingSystem } from './LineFollowingSystem.js'
 import { Logger, LOG_CATEGORIES as CAT } from '../utils/Logger.js'
 import { DEFAULT_CONFIG, ROBOT_DIMENSIONS as D } from '../utils/Constants.js'
 
-export const HOOK_PRIORITY = Object.freeze({ WORLD: 0, SAFETY: 10, AUTONOMY: 20, MANUAL: 30 })
+export const HOOK_PRIORITY = Object.freeze({ WORLD: 0, SAFETY: 10, AUTONOMY: 20, PACKAGES: 25, MANUAL: 30 })
 
 /** Moving obstacles keep this much clearance from the robot before they wait. */
 const YIELD_MARGIN = 0.03
@@ -37,12 +42,21 @@ export function robotFootprint(config, margin = 0) {
   }
 }
 
+/** The deeper of two contacts ({id, depth} | null). */
+function deeper(a, b) {
+  if (!a) return b
+  if (!b) return a
+  return b.depth > a.depth ? b : a
+}
+
 /**
  * @param {{route?: object, obstacles?: object[], config?: object, startPose?: object, seed?: number,
- *          mission?: string[]}} [options]
+ *          mission?: string[], packages?: object}} [options]
+ *   packages: a package layout (packages/layouts.js); none by default
  */
 export function createWorld({
   route = DEFAULT_ROUTE, obstacles = DEFAULT_OBSTACLES, config = DEFAULT_CONFIG, startPose, seed, mission = [],
+  packages: packageLayout = EMPTY_PACKAGE_LAYOUT,
 } = {}) {
   const track = buildTrack(route)
   const startStation = track.stations.find((st) => st.type === 'start')
@@ -54,7 +68,9 @@ export function createWorld({
   const arbiter = new ControlArbiter(robot.motors, { logger, clock: () => sim.simTime })
   const field = new ObstacleField(obstacles)
 
-  robot.setCollisionCheck((pose) => footprintContact(field, pose, robotFootprint(robot.config)))
+  const packages = new PackageSystem({ robot, track, logger, layout: packageLayout })
+  // Obstacles collide with the robot's footprint; resting packages with its body and jaws
+  robot.setCollisionCheck((pose) => deeper(footprintContact(field, pose, robotFootprint(robot.config)), packages.contact(pose)))
   sim.addStepHook((dt) => {
     const keepOut = footprintBox(robot.pose, robotFootprint(robot.config, YIELD_MARGIN))
     const distance = (shape) => Math.hypot(shape.x - keepOut.x, shape.y - keepOut.y)
@@ -64,15 +80,23 @@ export function createWorld({
       && (!shapeOverlapsBox(current, keepOut) || distance(candidate) < distance(current)))
   }, { priority: HOOK_PRIORITY.WORLD })
 
-  const safety = new SafetySystem({ robot, field, arbiter, logger, seed })
+  // The HC-SR04 echoes from obstacles and packages alike
+  const safety = new SafetySystem({ robot, field: new SensingScene(field, packages.registry), arbiter, logger, seed })
   sim.addStepHook(safety.step, { priority: HOOK_PRIORITY.SAFETY })
+  packages.bindEmergencyStop(safety.estop)
 
   const line = new LineFollowingSystem({ robot, track, arbiter, logger, safety, seed })
   sim.addStepHook(line.step, { priority: HOOK_PRIORITY.AUTONOMY })
 
-  const navigation = new NavigationSystem({ track, robot, arbiter, line, logger, defaultMission: mission })
+  const navigation = new NavigationSystem({
+    track, robot, arbiter, line, logger, defaultMission: mission,
+    createMission: (deps) => new DeliveryMissionManager({ ...deps, handling: packages }),
+    defaultJob: () => packages.defaultJob(),
+    guard: () => packages.navigationGuard(),
+  })
+  sim.addStepHook(packages.step, { priority: HOOK_PRIORITY.PACKAGES })
   const arduino = new ArduinoControlSource(arbiter)
   arbiter.onModeChange(({ from, to, reason }) => logger.info(CAT.STATE, `Control source ${from} → ${to} (${reason})`))
 
-  return { track, startPose: start, robot, sim, logger, arbiter, field, safety, line, navigation, arduino }
+  return { track, startPose: start, robot, sim, logger, arbiter, field, safety, line, navigation, packages, arduino }
 }

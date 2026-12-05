@@ -28,6 +28,19 @@ export class Robot {
     this.odometer = 0 // total distance travelled by the axle midpoint (m)
     this.collisionCheck = null
     this.contact = null // id of the obstacle the robot is pressed against, if any
+    this.payloadKg = 0 // mass of a carried package (Phase 5)
+  }
+
+  /**
+   * Sets the carried payload mass (kg). Acceleration and braking scale with the total mass;
+   * the motion state (wheel speeds) is kept.
+   */
+  setPayloadMass(kg) {
+    if (typeof kg !== 'number' || !Number.isFinite(kg) || kg < 0) {
+      throw new Error(`Payload mass must be a non-negative number (got ${String(kg)})`)
+    }
+    this.payloadKg = kg
+    this.motors.configure(motorParamsFromConfig(this.config, kg))
   }
 
   /**
@@ -42,7 +55,7 @@ export class Robot {
   /** Applies a new (already validated) configuration without resetting motion state. */
   applyConfig(config) {
     this.config = config
-    this.motors.configure(motorParamsFromConfig(config))
+    this.motors.configure(motorParamsFromConfig(config, this.payloadKg))
     this.gripper.applyConfig(config)
   }
 

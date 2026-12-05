@@ -11,9 +11,7 @@ import { isLineInView } from '../robot/LineFollower.js'
 const RAD_TO_DEG = 180 / Math.PI
 
 function gripperState(gripper) {
-  if (gripper.isClosed) return 'CLOSED'
-  if (gripper.isOpen) return 'OPEN'
-  return gripper.isCommandedClosed ? 'CLOSING' : 'OPENING'
+  return gripper.state
 }
 
 function motorTelemetry(motor, wheelRadius) {
@@ -71,7 +69,9 @@ function safetyTelemetry(safety, arbiter, config) {
  * @param {{robot: object, sim: object, mode: string, fps?: number, line?: object,
  *          safety?: object, arbiter?: object}} source
  */
-export function createTelemetrySnapshot({ robot, sim, mode, fps = 0, line = null, safety = null, arbiter = null, navigation = null }) {
+export function createTelemetrySnapshot({
+  robot, sim, mode, fps = 0, line = null, safety = null, arbiter = null, navigation = null, packages = null,
+}) {
   const { pose, body, config } = robot
   const heading = ((pose.theta * RAD_TO_DEG) % 360 + 360) % 360
   return Object.freeze({
@@ -94,5 +94,6 @@ export function createTelemetrySnapshot({ robot, sim, mode, fps = 0, line = null
     line: lineTelemetry(line, config),
     safety: safetyTelemetry(safety, arbiter, config),
     navigation: navigation ? navigation.snapshot : null,
+    packages: packages ? packages.snapshot : null,
   })
 }

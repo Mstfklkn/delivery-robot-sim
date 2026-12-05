@@ -24,6 +24,13 @@ const NAV_TONE = Object.freeze({
   IDLE: 'muted', FOLLOWING: 'ok', APPROACHING: 'accent', TURNING: 'accent', BLOCKED: 'warn', ARRIVED: 'ok',
   UNREACHABLE: 'danger', FAILED: 'danger', RUNNING: 'ok', DWELLING: 'accent', COMPLETE: 'ok', ABORTED: 'warn',
 })
+const PACKAGE_TONE = Object.freeze({
+  AVAILABLE: 'ok', APPROACHING: 'warn', GRABBED: 'accent', CARRIED: 'accent', DELIVERED: 'ok', FAILED: 'danger',
+})
+const DELIVERY_TONE = Object.freeze({
+  IDLE: 'muted', COMPLETED: 'ok', FAILED: 'danger', ABORTED: 'warn', PACKAGE_SECURED: 'ok', DELIVERY_CONFIRMED: 'ok',
+})
+const GRIPPER_TONE = Object.freeze({ HOLDING: 'ok', OPEN: 'muted', CLOSED: 'muted', OPENING: 'accent', CLOSING: 'accent', STOPPED: 'warn' })
 /** Distance shown by the full width of the ultrasonic bar (cm). */
 const ULTRA_SCALE_CM = 50
 
@@ -56,6 +63,69 @@ export class Dashboard {
     this.destinationSelect = panel.querySelector('[data-control="destination"]')
     this.sceneSelect = panel.querySelector('[data-control="scene"]')
     this.sceneSelect.addEventListener('change', () => onScene(this.sceneSelect.value))
+    this.packageSelect = panel.querySelector('[data-control="package"]')
+    this.packageDestinationSelect = panel.querySelector('[data-control="packageDestination"]')
+    this.packageKey = null
+    this.progressKey = null
+  }
+
+  get selectedPackage() {
+    return this.packageSelect?.value || null
+  }
+
+  get selectedPackageDestination() {
+    return this.packageDestinationSelect?.value || null
+  }
+
+  /** Destination stations that have a delivery surface. */
+  setPackageDestinations(stationIds, selected) {
+    if (!this.packageDestinationSelect) return
+    const options = stationIds.map((id) => {
+      const option = document.createElement('option')
+      option.value = id
+      option.textContent = id
+      return option
+    })
+    this.packageDestinationSelect.replaceChildren(...options)
+    if (selected) this.packageDestinationSelect.value = selected
+  }
+
+  /** Keeps the package list in sync (rebuilt only when packages are added or removed). */
+  syncPackageOptions(packages) {
+    const key = packages.map((p) => p.id).join(',')
+    if (!this.packageSelect || key === this.packageKey) return
+    const previous = this.packageSelect.value
+    this.packageKey = key
+    this.packageSelect.replaceChildren(...packages.map((p) => {
+      const option = document.createElement('option')
+      option.value = p.id
+      option.textContent = p.id
+      return option
+    }))
+    const preferred = packages.find((p) => p.id === previous) ?? packages.find((p) => p.state === 'AVAILABLE') ?? packages[0]
+    if (preferred) this.packageSelect.value = preferred.id
+  }
+
+  /** START › PICKUP › GRAB › TRANSPORT › DELIVERY › RELEASE › END with done / current / failed steps. */
+  renderProgress(mission) {
+    const steps = mission.progressSteps ?? []
+    const failed = mission.state === 'FAILED' || mission.state === 'ABORTED'
+    const key = `${mission.state}|${mission.progress}`
+    if (key === this.progressKey) return
+    this.progressKey = key
+    for (const bind of ['missionProgress', 'missionProgressOverlay']) {
+      const list = this.bindings.get(bind)
+      if (!list) continue
+      const idle = mission.state === 'IDLE' && bind === 'missionProgressOverlay'
+      list.replaceChildren(...(idle ? [] : steps.map((label, i) => {
+        const item = document.createElement('li')
+        item.className = 'progress__step'
+        item.textContent = label
+        if (i < mission.progress) item.classList.add('is-done')
+        if (i === mission.progress) item.classList.add(failed ? 'is-failed' : 'is-current')
+        return item
+      })))
+    }
   }
 
   /** Fills the destination list (navigation graph stations and dead ends). */
@@ -116,6 +186,36 @@ export class Dashboard {
     if (t.line) this.updateLine(t.line)
     if (t.safety) this.updateSafety(t.safety)
     if (t.navigation) this.updateNavigation(t.navigation)
+    if (t.packages && t.navigation) this.updatePackages(t.packages, t.navigation.mission)
+  }
+
+  updatePackages(pk, mission) {
+    this.syncPackageOptions(pk.packages)
+    const selectedId = mission.job?.packageId ?? this.selectedPackage
+    const pkg = pk.packages.find((p) => p.id === selectedId) ?? null
+    this.set('pkgId', pkg ? `${pkg.id} → ${pkg.destination ?? '—'} · ${pkg.mass} kg` : 'none')
+    this.setChip('pkgState', pkg ? pkg.state : '—', PACKAGE_TONE[pkg?.state] ?? 'muted')
+    const state = mission.state ?? 'IDLE'
+    this.setChip('deliveryState', state, DELIVERY_TONE[state] ?? 'accent')
+    const p = pk.pickup
+    const attempts = p.packageId ? ` · attempt ${p.attempt}` : ''
+    this.set('pickupStatus', p.phase === 'IDLE' ? '—' : `${p.phase}${attempts}`)
+    this.set('pkgGripperAngle', formatNumber(pk.gripper.angle, 0))
+    this.setChip('pkgGripperState', pk.gripper.state, GRIPPER_TONE[pk.gripper.state] ?? 'muted')
+    this.set('gripForce', formatNumber(pk.gripper.forceN, 1))
+    this.set('payload', formatNumber(pk.payloadKg, 2))
+    this.set('maxPayload', formatNumber(pk.maxPayloadKg, 2))
+    this.setChip('carrying', pk.carrying ? `CARRYING ${pk.carrying}` : 'EMPTY', pk.carrying ? 'accent' : 'muted')
+    const d = pk.delivery
+    const delivered = pkg?.state === 'DELIVERED'
+    const confirm = delivered ? 'CONFIRMED' : d.phase === 'FAILED' ? 'FAILED' : d.phase !== 'IDLE' && d.phase !== 'ABORTED' ? d.phase : 'pending'
+    this.setChip('deliveryConfirm', confirm, delivered ? 'ok' : d.phase === 'FAILED' ? 'danger' : 'muted')
+    const failures = p.failures.length
+    const retries = Math.max(0, p.attempt - 1)
+    this.set('pkgFailures', `${failures} failure${failures === 1 ? '' : 's'} · ${retries} retr${retries === 1 ? 'y' : 'ies'}`)
+    const last = p.failures.at(-1)?.reason ?? d.reason ?? p.reason ?? pk.lastRefusal ?? mission.reason
+    this.set('pkgLastEvent', last ?? '—')
+    this.renderProgress(mission)
   }
 
   updateNavigation(nav) {

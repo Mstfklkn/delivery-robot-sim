@@ -21,6 +21,7 @@ import { SCENES } from './environment/routes.js'
 import { SceneRenderer } from './render/SceneRenderer.js'
 import { EchoVisual } from './render/EchoVisual.js'
 import { RouteOverlay } from './render/RouteOverlay.js'
+import { PackageMeshes } from './render/PackageMeshes.js'
 import { statusLedColor, ldrSpotColor, coneColor } from './render/indicators.js'
 import { KeyboardControls } from './ui/Controls.js'
 import { Dashboard } from './ui/Dashboard.js'
@@ -72,10 +73,13 @@ function attachManualControl({ sim, robot, arbiter, logger }, keyboard) {
 }
 
 /** Validated parameter updates from the dashboard sliders. */
-function createParamHandler({ robot, logger }, ui) {
+function createParamHandler({ robot, logger, packages }, ui) {
   const pendingLogs = new Map()
   return (key, value) => {
     try {
+      // While carrying (grip, capacity) or under an E-stop (jaw angles) some parameters are locked
+      const refusal = packages.paramRefusal(key)
+      if (refusal) throw new Error(refusal)
       robot.applyConfig(mergeConfig(robot.config, { [key]: value }))
       ui.dashboard.showParamError('')
       clearTimeout(pendingLogs.get(key))
@@ -101,19 +105,20 @@ function switchScene(sceneId) {
 
 function createApp() {
   const scene = selectedScene()
-  const world = createWorld({ route: scene.route, obstacles: scene.obstacles, mission: scene.mission })
-  const { robot, logger, line, track, field, navigation } = world
+  const world = createWorld({ route: scene.route, obstacles: scene.obstacles, mission: scene.mission, packages: scene.packages })
+  const { robot, logger, line, track, field, navigation, packages } = world
 
   const view = new SceneRenderer(document.getElementById('viewport'))
   const model = new RobotModel(robot.config)
   const obstacles = new ObstacleMeshes(field)
   const echo = new EchoVisual()
   const routeOverlay = new RouteOverlay(navigation.graph, track)
-  view.scene.add(new Warehouse().root, new TrackMesh(track).root, routeOverlay.root, obstacles.root, echo.root, model.root)
+  const packageMeshes = new PackageMeshes(packages.registry, packages.layout)
+  view.scene.add(new Warehouse().root, new TrackMesh(track).root, routeOverlay.root, obstacles.root, packageMeshes.root, echo.root, model.root)
   model.sync(robot)
   view.jumpTo(model.root)
 
-  const ui = { view, model, obstacles, echo, routeOverlay, keyboard: null, dashboard: null, confirm: (message) => window.confirm(message) }
+  const ui = { view, model, obstacles, echo, routeOverlay, packageMeshes, keyboard: null, dashboard: null, confirm: (message) => window.confirm(message) }
   const commands = createCommands(world, ui)
   const runCommand = (name) => {
     const command = commands[name]
@@ -137,16 +142,17 @@ function createApp() {
   ui.dashboard.setParams(robot.config)
   ui.dashboard.setScene(scene.id)
   ui.dashboard.setDestinations(navigation.graph.stations, scene.mission.at(-2))
+  ui.dashboard.setPackageDestinations(packages.destinations, packages.defaultJob()?.destination)
   logger.subscribe((entry) => ui.dashboard.appendLog(entry))
   ui.keyboard = new KeyboardControls(window, { onAction: runCommand })
   attachManualControl(world, ui.keyboard)
 
-  logger.info(CAT.SYSTEM, `Scene "${scene.label}" loaded — L: line following · Navigation panel: routes & missions · Esc: E-stop`)
+  logger.info(CAT.SYSTEM, `Scene "${scene.label}" loaded — L: line following · Navigation panel: routes & missions${packages.hasPackages ? ' · Packages panel: pickup & delivery' : ''} · Esc: E-stop`)
   return { ...world, ...ui, scene }
 }
 
 function startLoop(app) {
-  const { robot, sim, view, model, dashboard, arbiter, line, safety, obstacles, echo, navigation, routeOverlay } = app
+  const { robot, sim, view, model, dashboard, arbiter, line, safety, obstacles, echo, navigation, routeOverlay, packages, packageMeshes } = app
   let last = performance.now()
   let lastUi = 0
   let fps = 60
@@ -180,13 +186,14 @@ function startLoop(app) {
       sim.advance(frameDt)
       model.sync(robot)
       obstacles.sync()
+      packageMeshes.sync()
       updateIndicators(now)
       routeOverlay.update(navigation.controller.snapshot)
       view.updateCamera(model.root, frameDt)
       view.render()
 
       if (now - lastUi >= SIMULATION.telemetryIntervalMs) {
-        dashboard.update(createTelemetrySnapshot({ robot, sim, mode: arbiter.mode, fps, line, safety, arbiter, navigation }))
+        dashboard.update(createTelemetrySnapshot({ robot, sim, mode: arbiter.mode, fps, line, safety, arbiter, navigation, packages }))
         lastUi = now
       }
       requestAnimationFrame(frame)
