@@ -79,6 +79,29 @@ function distanceToSegment(seg, px, py) {
   )
 }
 
+/** Closest point on a segment to (px, py): returns { d (arc length within the segment), distance }. */
+function projectOntoSegment(seg, px, py) {
+  if (seg.type === 'line') {
+    const dx = seg.x1 - seg.x0
+    const dy = seg.y1 - seg.y0
+    const t = Math.max(0, Math.min(1, ((px - seg.x0) * dx + (py - seg.y0) * dy) / (dx * dx + dy * dy)))
+    return { d: t * seg.length, distance: Math.hypot(px - (seg.x0 + t * dx), py - (seg.y0 + t * dy)) }
+  }
+  const angle = Math.atan2(py - seg.cy, px - seg.cx)
+  const raw = seg.sweep >= 0 ? angle - seg.a0 : seg.a0 - angle
+  const offset = ((raw % TWO_PI) + TWO_PI) % TWO_PI
+  const sweep = Math.abs(seg.sweep)
+  if (offset <= sweep) {
+    return { d: offset * seg.radius, distance: Math.abs(Math.hypot(px - seg.cx, py - seg.cy) - seg.radius) }
+  }
+  // Outside the swept angle: nearest endpoint
+  const start = segmentPose(seg, 0)
+  const end = segmentPose(seg, seg.length)
+  const ds = Math.hypot(px - start.x, py - start.y)
+  const de = Math.hypot(px - end.x, py - end.y)
+  return ds <= de ? { d: 0, distance: ds } : { d: seg.length, distance: de }
+}
+
 function segmentBounds(seg, margin) {
   if (seg.type === 'line') {
     return {
@@ -177,6 +200,19 @@ export class Track {
     const clamped = Math.max(0, Math.min(path.length, s))
     const piece = path.pieces.find((p) => clamped <= p.s0 + p.length + 1e-12) ?? path.pieces[path.pieces.length - 1]
     return segmentPose(piece, clamped - piece.s0)
+  }
+
+  /**
+   * Projects a point onto a path's centreline (including gap pieces).
+   * @returns {{s: number, distance: number}} arc length of the closest point and its distance
+   */
+  projectToPath(pathId, x, y) {
+    let best = { s: 0, distance: Infinity }
+    for (const piece of this.getPath(pathId).pieces) {
+      const { d, distance } = projectOntoSegment(piece, x, y)
+      if (distance < best.distance) best = { s: piece.s0 + d, distance }
+    }
+    return best
   }
 
   stationPose(id) {

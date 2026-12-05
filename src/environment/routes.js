@@ -68,3 +68,68 @@ export const DEFAULT_OBSTACLES = Object.freeze([
     motion: { path: [{ x: 0.1, y: -0.75 }, { x: 0.1, y: 0.85 }], speed: 0.05, pauseMs: 2000 },
   },
 ])
+
+/**
+ * Warehouse network (Phase 4): a small aisle grid for graph navigation.
+ *
+ *   y= 1.0          ┌C(dead end)──X────[DELIVERY]────T────[END]─┐ (dead end)
+ *                   │             │                  │
+ *   y= 0.0      ╭───────[PICKUP]──X(4-way)───────────T (B ends on F)
+ *               │B                │D                 │F
+ *   y=-1.0 ─[START]─T─────────────T──────────────────T────────── (dead end)
+ *          x=-2.3  -1.5          0.3                1.6       2.3
+ *
+ * Contains four-way and T junctions, a smooth corner (B), two dead ends and alternative
+ * routes, so blocked aisles can be bypassed. Node positions are derived from this geometry
+ * automatically (navigation/NavigationGraph.js).
+ */
+const PICKUP_S = 0.75 + 0.25 * (Math.PI / 2) + 0.65 // B: straight, corner arc, straight to x = -0.6
+
+export const WAREHOUSE_NETWORK = Object.freeze({
+  id: 'warehouse-network',
+  name: 'Warehouse network',
+  lineWidth: 0.02,
+  mat: ENVIRONMENT.workArea,
+  paths: [
+    { id: 'A', start: { x: -2.3, y: -1.0, theta: 0 }, commands: [{ type: 'straight', length: 4.6 }] },
+    {
+      id: 'B',
+      start: { x: -1.5, y: -1.0, theta: Math.PI / 2 },
+      commands: [
+        { type: 'straight', length: 0.75 },
+        { type: 'right', radius: 0.25, angle: 90 },
+        { type: 'straight', length: 2.85 },
+      ],
+    },
+    { id: 'C', start: { x: -0.6, y: 1.0, theta: 0 }, commands: [{ type: 'straight', length: 2.9 }] },
+    { id: 'D', start: { x: 0.3, y: -1.0, theta: Math.PI / 2 }, commands: [{ type: 'straight', length: 2.0 }] },
+    { id: 'F', start: { x: 1.6, y: -1.0, theta: Math.PI / 2 }, commands: [{ type: 'straight', length: 2.0 }] },
+  ],
+  markers: [
+    { id: 'pickup-pad', type: 'pickup', pathId: 'B', s: PICKUP_S, length: 0.3, width: 0.1, label: 'PICKUP' },
+    { id: 'delivery-pad', type: 'delivery', pathId: 'C', s: 1.55, length: 0.3, width: 0.1, label: 'DELIVERY' },
+  ],
+  stations: [
+    { id: 'START', type: 'start', pathId: 'A', s: 0.2, label: 'START' },
+    { id: 'PICKUP', type: 'pickup', pathId: 'B', s: PICKUP_S, label: 'PICKUP', marker: 'pickup-pad' },
+    { id: 'DELIVERY', type: 'delivery', pathId: 'C', s: 1.55, label: 'DELIVERY', marker: 'delivery-pad' },
+    { id: 'END', type: 'end', pathId: 'C', s: 2.7, label: 'END' },
+  ],
+})
+
+/** Static props in the network scene, all ≥ 0.25 m clear of the tape (no moving cart). */
+export const NETWORK_OBSTACLES = Object.freeze([
+  { id: 'pallet', type: 'box', kind: 'pallet', label: 'Pallet', x: -2.0, y: 0.45, theta: 0.15, length: 0.4, width: 0.3, height: 0.14 },
+  { id: 'crates', type: 'box', kind: 'crate', label: 'Crates', x: -0.55, y: -0.5, theta: -0.2, length: 0.3, width: 0.3, height: 0.35 },
+  { id: 'bollard-1', type: 'cylinder', kind: 'bollard', label: 'Bollard', x: 0.95, y: -0.5, radius: 0.05, height: 0.3 },
+  { id: 'bollard-2', type: 'cylinder', kind: 'bollard', label: 'Bollard', x: 2.0, y: 0.5, radius: 0.05, height: 0.3 },
+])
+
+/** Selectable scenes: the Phase 2 line route (default) and the Phase 4 network. */
+export const SCENES = Object.freeze({
+  line: Object.freeze({ id: 'line', label: 'Line route', route: DEFAULT_ROUTE, obstacles: DEFAULT_OBSTACLES, mission: Object.freeze(['start', 'delivery', 'end']) }),
+  network: Object.freeze({
+    id: 'network', label: 'Warehouse network', route: WAREHOUSE_NETWORK, obstacles: NETWORK_OBSTACLES,
+    mission: Object.freeze(['START', 'PICKUP', 'DELIVERY', 'END']),
+  }),
+})

@@ -136,7 +136,8 @@ export class TrackMesh {
   /** Corner brackets and floor labels for stations and markers (kept clear of the tape). */
   buildStations() {
     const items = [
-      ...this.track.stations.map((st) => ({ ...st.pose, type: st.type, label: st.label ?? st.id })),
+      // Stations that have their own marker pad are labelled by the marker
+      ...this.track.stations.filter((st) => !st.marker).map((st) => ({ ...st.pose, type: st.type, label: st.label ?? st.id })),
       ...this.track.markers.map((m) => ({ x: m.x, y: m.y, theta: m.theta, type: m.type, label: m.label ?? m.id })),
     ]
     for (const item of items) {

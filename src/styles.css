@@ -190,3 +190,6 @@ kbd {
 }
 .estop-banner small { font: 400 12px var(--sans); letter-spacing: 0; opacity: 0.9; }
 .estop-banner[hidden] { display: none; }
+
+/* ---- Phase 4: navigation ---- */
+.kv dd.wrap { text-align: right; white-space: normal; word-break: break-word; font-size: 11px; }

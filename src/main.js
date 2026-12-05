@@ -17,9 +17,10 @@ import { createWorld, HOOK_PRIORITY } from './simulation/World.js'
 import { Warehouse } from './environment/Warehouse.js'
 import { TrackMesh } from './environment/TrackMesh.js'
 import { ObstacleMeshes } from './environment/ObstacleMeshes.js'
-import { DEFAULT_ROUTE } from './environment/routes.js'
+import { SCENES } from './environment/routes.js'
 import { SceneRenderer } from './render/SceneRenderer.js'
 import { EchoVisual } from './render/EchoVisual.js'
+import { RouteOverlay } from './render/RouteOverlay.js'
 import { statusLedColor, ldrSpotColor, coneColor } from './render/indicators.js'
 import { KeyboardControls } from './ui/Controls.js'
 import { Dashboard } from './ui/Dashboard.js'
@@ -86,19 +87,33 @@ function createParamHandler({ robot, logger }, ui) {
   }
 }
 
+/** Scene from the URL (?scene=network); the Phase 2 line route is the default. */
+function selectedScene() {
+  const id = new URLSearchParams(window.location.search).get('scene')
+  return SCENES[id] ?? SCENES.line
+}
+
+function switchScene(sceneId) {
+  const url = new URL(window.location.href)
+  url.searchParams.set('scene', sceneId)
+  window.location.assign(url.toString())
+}
+
 function createApp() {
-  const world = createWorld()
-  const { robot, logger, line, track, field } = world
+  const scene = selectedScene()
+  const world = createWorld({ route: scene.route, obstacles: scene.obstacles, mission: scene.mission })
+  const { robot, logger, line, track, field, navigation } = world
 
   const view = new SceneRenderer(document.getElementById('viewport'))
   const model = new RobotModel(robot.config)
   const obstacles = new ObstacleMeshes(field)
   const echo = new EchoVisual()
-  view.scene.add(new Warehouse().root, new TrackMesh(track).root, obstacles.root, echo.root, model.root)
+  const routeOverlay = new RouteOverlay(navigation.graph, track)
+  view.scene.add(new Warehouse().root, new TrackMesh(track).root, routeOverlay.root, obstacles.root, echo.root, model.root)
   model.sync(robot)
   view.jumpTo(model.root)
 
-  const ui = { view, model, obstacles, echo, keyboard: null, dashboard: null, confirm: (message) => window.confirm(message) }
+  const ui = { view, model, obstacles, echo, routeOverlay, keyboard: null, dashboard: null, confirm: (message) => window.confirm(message) }
   const commands = createCommands(world, ui)
   const runCommand = (name) => {
     const command = commands[name]
@@ -116,19 +131,22 @@ function createApp() {
       onCommand: runCommand,
       onParam: createParamHandler(world, ui),
       onControllerMode: (mode) => line.setControllerMode(mode),
+      onScene: switchScene,
     },
   )
   ui.dashboard.setParams(robot.config)
+  ui.dashboard.setScene(scene.id)
+  ui.dashboard.setDestinations(navigation.graph.stations, scene.mission.at(-2))
   logger.subscribe((entry) => ui.dashboard.appendLog(entry))
   ui.keyboard = new KeyboardControls(window, { onAction: runCommand })
   attachManualControl(world, ui.keyboard)
 
-  logger.info(CAT.SYSTEM, `Route "${DEFAULT_ROUTE.name}" loaded — press L or "Start line following"; Esc = emergency stop`)
-  return { ...world, ...ui }
+  logger.info(CAT.SYSTEM, `Scene "${scene.label}" loaded — L: line following · Navigation panel: routes & missions · Esc: E-stop`)
+  return { ...world, ...ui, scene }
 }
 
 function startLoop(app) {
-  const { robot, sim, view, model, dashboard, arbiter, line, safety, obstacles, echo } = app
+  const { robot, sim, view, model, dashboard, arbiter, line, safety, obstacles, echo, navigation, routeOverlay } = app
   let last = performance.now()
   let lastUi = 0
   let fps = 60
@@ -163,11 +181,12 @@ function startLoop(app) {
       model.sync(robot)
       obstacles.sync()
       updateIndicators(now)
+      routeOverlay.update(navigation.controller.snapshot)
       view.updateCamera(model.root, frameDt)
       view.render()
 
       if (now - lastUi >= SIMULATION.telemetryIntervalMs) {
-        dashboard.update(createTelemetrySnapshot({ robot, sim, mode: arbiter.mode, fps, line, safety, arbiter }))
+        dashboard.update(createTelemetrySnapshot({ robot, sim, mode: arbiter.mode, fps, line, safety, arbiter, navigation }))
         lastUi = now
       }
       requestAnimationFrame(frame)

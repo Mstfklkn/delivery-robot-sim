@@ -58,6 +58,43 @@ const SAFETY = `
     </div>
   </section>`
 
+const NAVIGATION = `
+  <section class="card">
+    <h2 class="card__title">Navigation <small>graph route planning</small></h2>
+    <dl class="kv">
+      <dt>Scene</dt>
+      <dd>
+        <select class="select" data-control="scene" aria-label="Scene">
+          <option value="line">Line route</option>
+          <option value="network">Warehouse network</option>
+        </select>
+      </dd>
+      <dt>Destination</dt>
+      <dd><select class="select" data-control="destination" aria-label="Navigation destination"></select></dd>
+    </dl>
+    <div class="btn-row">
+      <button class="btn btn--primary" data-command="navigate">Navigate</button>
+      <button class="btn" data-command="startMission">Start mission</button>
+      <button class="btn" data-command="restartNav">Restart</button>
+      <button class="btn" data-command="stopNav">Stop</button>
+      <button class="btn" data-command="clearBlocked">Clear blocked</button>
+    </div>
+    <dl class="kv">
+      <dt>Mission</dt><dd><span class="chip" data-bind="missionStatus">—</span></dd>
+      <dt>Mission plan</dt><dd class="wrap" data-bind="missionPlan">—</dd>
+      <dt>Navigation</dt><dd><span class="chip" data-bind="navStatus">—</span></dd>
+      <dt>Target</dt><dd data-bind="navTarget">—</dd>
+      <dt>Planned route</dt><dd class="wrap" data-bind="navRoute">—</dd>
+      <dt>Segment</dt><dd data-bind="navSegment">—</dd>
+      <dt>Next decision</dt><dd><span class="chip" data-bind="navDecision">—</span></dd>
+      <dt>Expecting</dt><dd data-bind="navExpected">—</dd>
+      <dt>Recovery</dt><dd><span class="chip" data-bind="navRecovery">—</span></dd>
+      <dt>Blocked segments</dt><dd data-bind="navBlocked">0</dd>
+      <dt>Recalculations</dt><dd data-bind="navRecalcs">0</dd>
+    </dl>
+    <p class="last-event" data-bind="navLastEvent">—</p>
+  </section>`
+
 const AUTONOMY = `
   <section class="card">
     <h2 class="card__title">Line following</h2>
@@ -162,4 +199,4 @@ const EVENT_LOG = `
     <ol class="log" data-bind="log"></ol>
   </section>`
 
-export const PANEL_HTML = [ROBOT_STATUS, SAFETY, AUTONOMY, SENSORS, MOTORS, GRIPPER, PARAMETERS, CONTROLS, EVENT_LOG].join('')
+export const PANEL_HTML = [ROBOT_STATUS, SAFETY, NAVIGATION, AUTONOMY, SENSORS, MOTORS, GRIPPER, PARAMETERS, CONTROLS, EVENT_LOG].join('')
