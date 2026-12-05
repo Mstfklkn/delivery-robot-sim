@@ -67,6 +67,7 @@ export class NavigationController {
     this.maneuver = new ManeuverExecutor()
     this.recovery = new RecoveryController()
     this.unavailable = new Set()
+    this.ignoredEchoIds = new Set() // Phase 5: the package being collected is a target, not an obstruction
     this.events = [] // route (re)calculation history
     this.listeners = []
     this.reset()
@@ -155,11 +156,24 @@ export class NavigationController {
   }
 
   /**
+   * Records that the robot stands at (or near) `nodeId` — e.g. when a package pickup is
+   * resumed there without navigating first — with its real offset along its heading.
+   */
+  anchorAt(nodeId) {
+    const node = this.graph.node(nodeId)
+    const { x, y, theta } = this.robot.pose
+    this.odometry.update()
+    const along = (x - node.x) * Math.cos(theta) + (y - node.y) * Math.sin(theta)
+    this.position = { nodeId, heading: theta, nodeOdo: this.odometry.distance - along }
+  }
+
+  /**
    * Starts navigation to `targetId` from the current position.
    * @returns {boolean} false if the robot cannot be localised or the target is unreachable
    */
   navigateTo(targetId) {
     this.graph.node(targetId)
+    this.odometry.update() // include any motion since the last sample (e.g. station moves)
     const start = this.localise()
     // A known node position carries the robot's real offset from it (it stops a little short)
     const along = start?.nodeOdo !== undefined ? this.odometry.distance - start.nodeOdo : 0
@@ -326,6 +340,7 @@ export class NavigationController {
    */
   blockedEdgeAhead(ultrasonic, config, sensorToNode) {
     if (ultrasonic?.status !== ULTRASONIC_STATUS.VALID || ultrasonic.distanceCm > effectiveStandoffCm(config)) return null
+    if (this.ignoredEchoIds.has(ultrasonic.hitId)) return null
     if (ultrasonic.distanceCm / 100 <= sensorToNode + 0.05) return this.edge.id
     if (this.nextDecision === TURN.STRAIGHT) return this.plan.steps[this.stepIndex + 1].edgeId
     return null
@@ -337,7 +352,7 @@ export class NavigationController {
    * a side branch, or off to the side — not something a junction manoeuvre would drive into).
    */
   echoBeyondNodeCm(ultrasonic, arrivalEdge = this.edge) {
-    const hit = ultrasonic?.status === ULTRASONIC_STATUS.VALID ? ultrasonic.hitPoint : null
+    const hit = ultrasonic?.status === ULTRASONIC_STATUS.VALID && !this.ignoredEchoIds.has(ultrasonic.hitId) ? ultrasonic.hitPoint : null
     if (!hit) return null
     const node = this.graph.node(arrivalEdge.to)
     const h = arrivalEdge.headingIn

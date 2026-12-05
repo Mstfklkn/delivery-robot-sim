@@ -45,6 +45,7 @@ h1, h2, p { margin: 0; }
 .viewport__overlay { position: absolute; pointer-events: none; z-index: 2; }
 .viewport__overlay--tl { top: 12px; left: 12px; }
 .viewport__overlay--bl { bottom: 12px; left: 12px; }
+.viewport__overlay--tr { top: 12px; right: 12px; }
 .hint {
   color: var(--text-dim); font-size: 11px; background: #0d1117cc; padding: 5px 10px;
   border: 1px solid var(--border); border-radius: 6px; backdrop-filter: blur(4px);
@@ -193,3 +194,15 @@ kbd {
 
 /* ---- Phase 4: navigation ---- */
 .kv dd.wrap { text-align: right; white-space: normal; word-break: break-word; font-size: 11px; }
+
+/* Mission progress (Phase 5): START › PICKUP › GRAB › TRANSPORT › DELIVERY › RELEASE › END */
+.progress { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0 0 10px; padding: 0; }
+.progress:empty { display: none; }
+.progress__step {
+  padding: 2px 7px; border-radius: 10px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.02em;
+  border: 1px solid var(--border); color: var(--text-dim); background: #8b97a812;
+}
+.progress__step.is-done { color: var(--ok); border-color: #00e67655; background: #00e67618; }
+.progress__step.is-current { color: #fff; border-color: #29b6f6; background: #29b6f633; }
+.progress__step.is-failed { color: var(--danger); border-color: #ff525255; background: #ff525218; }
+.progress--overlay { margin: 0; background: #0d1117cc; padding: 6px; border-radius: 8px; border: 1px solid var(--border); }

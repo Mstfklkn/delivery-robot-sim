@@ -21,9 +21,8 @@ npm run build
 | 2 | Track geometry, virtual LDRs, line following, marker detection | **done** |
 | 3 | HC-SR04 ray casting, obstacles, obstacle stop/resume, safety arbitration, emergency stop | **done** |
 | 4 | Graph navigation: junction decisions, route planning, re-routing, dead ends, missions | **done** |
-| 4b | Gripper package pickup/release | planned for Phase 5 (servo + jaws already animate) |
-| 5 | State machine (IDLE … COMPLETE) | planned |
-| 6 | Full dashboard & telemetry | partial (status, safety, line following, LDRs, motors, gripper, parameters, log) |
+| 5 | Packages, gripper contact model, pickup / transport / delivery, delivery mission state machine | **done** |
+| 6 | Full dashboard & telemetry | partial (status, safety, navigation, packages, line following, LDRs, motors, gripper, parameters, log) |
 | 7 | Mission scenario tests | planned |
 | 8 | Arduino adapter (`S:` `E:` `D:` `H` protocol) | planned |
 
@@ -35,7 +34,7 @@ npm run build
 | `A` / `←` | turn left (pivot, or arc while driving) | `D` / `→` | turn right |
 | `L` | start / stop line following | `Space` | ordinary stop (not latched; leaves AUTONOMOUS) |
 | **`Esc` / `X`** | **EMERGENCY STOP (latched)** | `B` | place a test obstacle 45 cm ahead |
-| `G` | gripper open/close | `R` | reset to the START station (does not clear an E-stop) |
+| `G` | gripper open/close (manual test; refused during an E-stop or a delivery mission) | `R` | reset to the START station and the initial packages (does not clear an E-stop) |
 | `P` | pause / resume | `V` | sensor visuals (LDR spots, ultrasonic cone + echo ray) |
 | `C` | camera: follow → free → chase → top | | |
 
@@ -189,6 +188,220 @@ remaining route is a blue band over the tape and blocked segments are red.
 for how these capabilities map onto the two-Arduino hardware, and what Tinkercad cannot
 reproduce. The Tinkercad project itself was not changed.
 
+## Pickup & delivery (Phase 5)
+
+In the warehouse network a parcel (`PKG-1`, 50 × 50 × 30 mm, 0.1 kg) waits just beyond the
+PICKUP pad, addressed to DELIVERY. **Start delivery** (Packages panel), or **Start mission**
+in the Navigation panel, runs
+
+```
+START → PICKUP → GRAB → TRANSPORT → DELIVERY → RELEASE → END
+```
+
+```
+src/packages/
+  Package.js            package entity (pose, size, mass, origin, destination, state, carrier, attachment) + transition table
+  PackageRegistry.js    the package store: attach / detach, world poses, ultrasonic ray casting (SensingScene)
+  GraspModel.js         jaw geometry, squeeze / centring push, contact stall, release, robot ↔ package collision
+  StationMotion.js      slow odometry-closed straight moves and pivots for docking
+  PickupController.js   pickup procedure with retries
+  DeliveryController.js delivery procedure with verification
+  DeliveryMission.js    DeliveryMissionManager (extends the Phase 4 MissionManager): explicit states
+  PackageSystem.js      wiring, job validation, gripper policies, package-occupied route segments
+  layouts.js            per-scene pickup slots, drop zones and initial packages
+src/render/PackageMeshes.js  boxes, state colours, pickup slots, drop-zone outlines
+```
+
+**Package entity.** A package is a scene object with its own pose, size and mass, a pickup
+station (`origin`), a `destination`, a `state` and, while carried, a `carrier` and an
+attachment transform. Records are immutable; every change goes through the registry and a
+validated transition:
+
+| From | Allowed next states |
+|---|---|
+| `AVAILABLE` | `APPROACHING` (reserved by a pickup) |
+| `APPROACHING` | `GRABBED` (grip verified), `AVAILABLE` (attempt aborted), `FAILED` (retries exhausted) |
+| `GRABBED` | `CARRIED` (attached), `AVAILABLE` |
+| `CARRIED` | `DELIVERED` (release verified in the zone), `FAILED` (release could not be verified) |
+| `FAILED` | `AVAILABLE` (operator: *Reset mission*) |
+| `DELIVERED` | — (final) |
+
+**Gripper mechanism.** The SG90 servo slews at `servoSpeedDegPerSec` between
+`gripperOpenDeg` and `gripperClosedDeg`; a linkage turns servo angle into jaw yaw. The
+contact model uses the jaw meshes' real geometry: rubber pads 8.2 mm inside the pivot
+line (49.6 mm apart when parallel), a backstop plate at 163.5 mm and tip hooks. A package
+lying in the jaw mouth is pushed continuously while the jaws close: first squared up, then
+centred, and pushed back by the hooks if it sticks out. The jaws stall when the pads touch it,
+which is the servo's mechanical stop. The package counts as **held** only if the jaws stalled
+on it, it lies between the pads, and the friction of both pads (2·μ·F, μ = 0.8,
+F = `gripperForceN`) carries its weight. A narrower package lets the jaws close completely,
+so nothing is held. A package outside the mouth is a solid object: closing jaws stop on it, and
+the body and jaws collide with resting packages (a misaligned approach jams instead of
+passing through).
+
+**Pickup** (`PickupController`), after navigation stops on the PICKUP pad:
+1. *Checking*: the robot is not already carrying a package; the package exists, is AVAILABLE
+   at this station and fits the gripper (height 15–34 mm, width within the open jaws); its
+   mass is within the carrying capacity. A failure here is not retried.
+2. *Positioning*: a straight move to 2 cm between the jaw tips and the package.
+3. *Aligning*: a pivot that points the jaw axis at the package centre (at most ±8°).
+4. *Opening* the jaws.
+5. *Docking*: the robot creeps forward until the package is 4 mm in front of the backstop.
+6. *Closing* the jaws.
+7. *Verifying* the grip as described under the gripper mechanism.
+8. *Secured*: the package goes GRABBED → CARRIED and the payload is applied.
+
+A failed attempt opens the jaws, backs off and retries (`pickupRetries`). Every failure is logged.
+When the retries are used up, the package is marked FAILED and the mission FAILED, which you can
+recover from with *Reset mission*. A package is never CARRIED without a verified grip.
+
+**Transport.** The package is attached by the transform between it and the robot at the
+moment of grasping, and its pose is derived from the robot's pose every time. It cannot slip,
+lag or jump through turns, pivots, acceleration and braking. It is held between the backstop
+and the hooks, below the deck, the LDR bar and the ultrasonic beam. The payload mass scales
+acceleration and braking by `robotMassKg / (robotMassKg + payload)`; with no payload the
+factor is exactly 1, so Phases 1–4 are unchanged. The **carrying capacity** is the smallest of:
+- `payloadCapacityKg`;
+- what the grip can hold (2·μ·F / g);
+- the heaviest payload whose braking from `maxSpeed` still fits inside the obstacle stop
+  distance — 0.17 kg with the defaults.
+
+A second pickup while carrying is refused.
+
+**Delivery** (`DeliveryController`), after navigation stops on the destination pad:
+1. *Checking*: the robot is at the package's destination, carries the expected package and
+   still holds it, and the station has a delivery surface. Otherwise it is refused and nothing
+   is released.
+2. *Aligning*: a pivot (at most ±12°) that puts the carried package on the zone's centre line.
+3. *Positioning*: a straight move until the package centre is over the station's drop point.
+   If the package would then not lie entirely inside the zone, it is **not released**: the
+   mission fails and the package stays attached.
+4. *Releasing*: the jaws open and the package is released where it is.
+5. *Verifying*: the package is no longer attached, the jaws are not holding it, and its
+   footprint is inside the zone. Only then is it DELIVERED and the payload removed.
+6. *Backing off* `deliveryBackoffCm` so the jaws clear the package before the U-turn.
+7. *Closing* the empty jaws for travel.
+
+The package now rests on the aisle, so the next leg treats that segment as unavailable
+and goes round it.
+
+**Mission state machine** (`DeliveryMissionManager`):
+
+```
+IDLE → NAVIGATING_TO_PICKUP → PICKUP_IN_PROGRESS → PACKAGE_SECURED → NAVIGATING_TO_DELIVERY
+     → DELIVERY_IN_PROGRESS → DELIVERY_CONFIRMED → NAVIGATING_TO_END → COMPLETED
+```
+
+- **Ending states:** any active state can go to `FAILED` (navigation, pickup or delivery
+  failure) or `ABORTED` (operator, E-stop, control-source change). `COMPLETED`, `FAILED` and
+  `ABORTED` only lead back to `IDLE`; invalid transitions throw.
+- **Package already on board:** a mission for a package the robot already carries starts at
+  `NAVIGATING_TO_DELIVERY`, with no second pickup.
+- **Destination is END:** the mission completes right after the release.
+- **Several packages:** packages and destinations are generic (several packages, `DELIVERY`
+  or the `END` dock as destinations). The validated scenario is one package per mission, run
+  repeatedly.
+- **Route planning around packages:**
+  - On each leg, segments occupied by resting packages are unavailable.
+  - This includes the package being collected, so PICKUP is always approached from the pad
+    side.
+  - Navigation's stand-off ignores only the echo of the package being collected. It is the
+    target, not an obstruction.
+
+**Safety behaviour.**
+* All docking, alignment and back-off moves are wheel-PWM requests submitted through the
+  `ControlArbiter` as AUTONOMOUS. The Emergency Stop and the obstacle stop apply to them exactly
+  as to line following.
+* The HC-SR04 sees packages as real boxes. A 30 mm package is inside the beam only beyond
+  ≈ 19 cm, so the minimum reading is ≈ 19.4 cm and it never triggers the 15 cm obstacle stop.
+  A carried package is never in the beam.
+* **Emergency Stop:**
+  * Drive motors stop at once and the mission is aborted.
+  * A jaw movement in progress freezes where it is. A held package stays clamped: stopping
+    never drops a load.
+  * While latched, every gripper command is refused, manual ones included.
+  * The reset restarts nothing. The mission stays ABORTED until the operator starts it again.
+    With a package on board it then continues to the destination.
+* The obstacle stop stays active while carrying. The robot stops and keeps its grip, and
+  resumes when the path clears. A safety hold during docking pauses the handling timeout: the
+  robot waits, as in Phase 3.
+* **Parameters:**
+  * While a package is carried, parameters that change the grip or the carrying capacity are
+    locked: jaw angles, grip force, masses, `maxSpeed`, `motorDeceleration`,
+    `obstacleThresholdCm` and `ultrasonicIntervalMs`.
+  * While the E-stop is latched, the jaw angles are locked (a new angle would move the jaws).
+* **Operator stop during a pickup:** an unsecured package is let go. After an E-stop the jaws
+  stay frozen, and the next attempt opens them first.
+* **Only the package being collected is pushed.** The closing jaws push (square up, centre)
+  only the package an active pickup has reserved; any other package is an obstacle they stop
+  on.
+* **A release interrupted by a stop is still verified:** the package becomes DELIVERED inside
+  its zone, otherwise FAILED, and the payload is removed.
+* **A destination zone already holding a package is refused**, both at mission start and
+  before the release.
+* **Manual jaw tests** (*Open jaws*, *Close jaws*, `G`):
+  * Refused while the E-stop is latched and while a delivery mission owns the gripper.
+  * *Open* is refused while a package is attached; it is released only by a verified
+    delivery.
+  * Manual tests only move the servo, never the motors.
+* A failed pickup can never become a delivery. *Reset mission* stops the robot, returns to
+  IDLE and releases reservations (FAILED packages return to AVAILABLE).
+
+**Dashboard / 3D.** The Packages panel shows:
+- a progress indicator;
+- package ID, destination and mass;
+- package state and mission state;
+- pickup phase and attempt;
+- gripper angle and state, and grip force;
+- payload against capacity;
+- carrying status, delivery confirmation, failures and retries, and the last failure reason.
+
+Its controls are *Start delivery*, *Create package* (at the pickup slot, for the selected
+destination), *Reset mission*, *Open jaws* and *Close jaws*. The progress indicator is also
+shown over the 3D view.
+
+In 3D, packages are drawn at their true size. Their outline and top indicator are coloured by
+state:
+
+| Colour | State |
+|---|---|
+| green | AVAILABLE |
+| amber | APPROACHING |
+| cyan | GRABBED |
+| blue | CARRIED |
+| magenta | DELIVERED |
+| red | FAILED |
+
+The pickup slot is a dashed square. Drop zones are orange outlines with a drop-point cross,
+and turn green once a package is delivered on them.
+
+**Manual test procedure** (`npm run dev`, open `/?scene=network`):
+1. **Full mission.** Press *Start delivery*.
+   - The progress indicator advances.
+   - At PICKUP the jaws open, the robot docks, the jaws close and the parcel turns blue
+     (CARRIED).
+   - It rides in the gripper through the junction turns.
+   - At DELIVERY it is released inside the orange zone (magenta, DELIVERED). The robot backs
+     off, turns round and goes the long way to END, because the delivered parcel now blocks
+     the direct aisle.
+2. **E-stop while carrying.** Press `Esc` while the parcel is being carried.
+   - The robot stops and the parcel stays in the jaws (HOLDING).
+   - *Open jaws* is refused.
+   - After *Reset E-stop…* nothing moves. *Start delivery* continues to DELIVERY without a
+     new pickup.
+3. **Failed pickup and retry.** Press *Reset to start*. Then, in the browser console (dev
+   server only), shift the parcel 4.5 cm sideways:
+
+   `__adr.packages.registry.setPose('PKG-1', { ...__adr.packages.registry.get('PKG-1'), y: 0.045 })`
+
+   Press *Start delivery*. Each pickup attempt fails ("off the gripper axis"); after the
+   retries the parcel is FAILED and the mission FAILED. *Reset mission* makes the parcel
+   AVAILABLE again.
+4. **Second package.** After a delivery, choose *Deliver to: END* and press
+   *Create package*, then *Start delivery*.
+5. **Gripper tests.** While idle, *Open jaws* and *Close jaws* move the servo. During an
+   E-stop they are refused.
+
 ## Physics model
 
 Pose `(x, y, θ)` is the midpoint of the drive axle (the centre of rotation):
@@ -286,6 +499,13 @@ max sensor-to-line error 6.1 mm; PID in 30.8 s with 3.1 mm; at full PWM, PID tak
 | `navTurnPwm` | 110 | 60–255 | pivot duty for junction turns and U-turns |
 | `navStationDwellMs` | 1500 ms | 0–10000 | mission pause at intermediate stations |
 | `navRecoveryTimeoutMs` | 20000 ms | 2000–60000 | recovery must reach a known node within this time |
+| `robotMassKg` | 0.55 kg | 0.2–3 | unladen mass; a payload scales acceleration/braking by m/(m+payload) |
+| `payloadCapacityKg` | 0.25 kg | 0–2 | structural limit (usable limit also capped by grip and stop distance) |
+| `gripperForceN` | 3 N | 0.5–20 | clamping force of each jaw once stalled on a package |
+| `pickupRetries` | 2 | 0–5 | extra pickup attempts after a failed grasp |
+| `pickupApproachPwm` | 90 | 40–200 | maximum duty for docking / station positioning |
+| `packageHandlingTimeoutMs` | 15000 ms | 2000–60000 | one pickup attempt or delivery must finish within this time (paused during a safety hold) |
+| `deliveryBackoffCm` | 10 cm | 8–30 | reverse distance after a release (jaws clear the package) |
 
 All values are validated (`validateParam`, `mergeConfig`, plus cross-field checks such as
 `obstacleClearCm > obstacleThresholdCm` and `linePresenceLevel > ldrThreshold`); the config
@@ -302,14 +522,15 @@ src/
   hardware/               ArduinoControlSource (interface only)
   simulation/Physics.js   pure kinematics            Simulation.js  fixed-step loop + step hooks
   robot/Robot.js          headless physical state     Motors.js      DC motor + L293D driver
-  robot/Gripper.js        servo + jaw linkage         RobotController.js  control policies
+  robot/Gripper.js        servo + jaw linkage + contact stop   RobotController.js  control policies
+  packages/               package entity, registry, grasp model, pickup / delivery, delivery mission
   robot/RobotModel.js     Three.js meshes (view only) parts.js       component builders
   robot/LineFollower.js   SIMPLE/PID controller       ControlArbiter.js  motor ownership
   simulation/LineFollowingSystem.js  sensor sampling + marker + follower (step hook)
   sensors/                LDR, MarkerDetector, Ultrasonic (HC-SR04)
   environment/            TrackGeometry, routes, TrackMesh, ObstacleField, ObstacleMeshes, Warehouse, textures
   simulation/geometry2d.js  allocation-free ray / box / circle intersection tests
-  render/                 SceneRenderer, EchoVisual, coords, indicator colours
+  render/                 SceneRenderer, EchoVisual, RouteOverlay, PackageMeshes, coords, indicator colours
   ui/                     Dashboard, panels, ParameterPanel, Controls, Telemetry, format
   utils/                  Constants (config schema), Logger (sim-time event log)
 ```
@@ -359,3 +580,25 @@ rendering reads state and never writes it back.
   fails with "junction obstructed".
 * Junction turns assume roughly perpendicular branches; very acute branches are not supported.
 * Sensor offsets and the presence logic assume the 20 mm tape of the default route.
+* **Package handling has no package sensor.** The robot has no sensor that sees a package at
+  docking range: the 30 mm parcel is below the ultrasonic beam within ≈ 19 cm. So station
+  positioning and alignment use the package's registered position and the robot's pose, which
+  stands in for a localisation sensor the real robot lacks. Whether the grasp *succeeds* is
+  decided by the contact model; a package that is not where it was registered fails the grasp.
+* **The gripping model is deterministic and planar.**
+  * A fixed `gripperForceN` once stalled; jaw friction μ = 0.8.
+  * No lift axis: the package is clamped at floor level.
+  * No tipping, bouncing or package–package contact.
+  * Packages rotated more than ≈ 11° (50 mm square) do not fit between the backstop and the
+    hooks, so the grasp fails.
+* **Delivery surfaces:** only stations with a drop zone in the scene layout accept packages
+  (`DELIVERY`, `END`), and there is one pickup slot (`PICKUP`).
+* **Taller packages:** a package taller than ≈ 34 mm is refused (it would not fit under the
+  gripper plate). Packages taller than the 30 mm default reach into the HC-SR04 cone closer
+  than 19 cm; a 50 mm one would trigger the obstacle stop on approach.
+* **Route marks:** package-occupied segments are re-computed at the start of every mission
+  leg. A package added during a leg is found by the ultrasonic stand-off instead.
+* **Payload limit:** it is checked when a pickup starts. Lowering
+  `obstacleThresholdCm` / `motorDeceleration` while carrying is not re-checked.
+* **Pickup alignment:** a pickup can only correct ±8° of misalignment. A package more than
+  ≈ 4 cm off the line is unreachable by design (the robot would leave the line).

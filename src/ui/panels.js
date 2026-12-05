@@ -95,6 +95,40 @@ const NAVIGATION = `
     <p class="last-event" data-bind="navLastEvent">—</p>
   </section>`
 
+const PACKAGES = `
+  <section class="card">
+    <h2 class="card__title">Packages <small>pickup · transport · delivery</small></h2>
+    <ol class="progress" data-bind="missionProgress" aria-label="Mission progress"></ol>
+    <dl class="kv">
+      <dt>Package</dt>
+      <dd><select class="select" data-control="package" aria-label="Package"></select></dd>
+      <dt>Deliver to</dt>
+      <dd><select class="select" data-control="packageDestination" aria-label="Package destination"></select></dd>
+    </dl>
+    <div class="btn-row">
+      <button class="btn btn--primary" data-command="startDelivery">Start delivery</button>
+      <button class="btn" data-command="createPackage">Create package</button>
+      <button class="btn" data-command="resetMission">Reset mission</button>
+    </div>
+    <div class="btn-row">
+      <button class="btn" data-command="gripperOpen">Open jaws</button>
+      <button class="btn" data-command="gripperClose">Close jaws</button>
+    </div>
+    <dl class="kv">
+      <dt>Package ID</dt><dd data-bind="pkgId">—</dd>
+      <dt>Package state</dt><dd><span class="chip" data-bind="pkgState">—</span></dd>
+      <dt>Mission state</dt><dd><span class="chip" data-bind="deliveryState">—</span></dd>
+      <dt>Pickup</dt><dd data-bind="pickupStatus">—</dd>
+      <dt>Gripper</dt><dd><span data-bind="pkgGripperAngle">—</span>° <span class="chip chip--sm" data-bind="pkgGripperState">—</span></dd>
+      <dt>Grip force</dt><dd><span data-bind="gripForce">0.0</span> N</dd>
+      <dt>Payload</dt><dd><span data-bind="payload">0.00</span> / <span data-bind="maxPayload">—</span> kg</dd>
+      <dt>Carrying</dt><dd><span class="chip" data-bind="carrying">—</span></dd>
+      <dt>Delivery</dt><dd><span class="chip" data-bind="deliveryConfirm">—</span></dd>
+      <dt>Failures / retries</dt><dd data-bind="pkgFailures">0</dd>
+    </dl>
+    <p class="last-event" data-bind="pkgLastEvent">—</p>
+  </section>`
+
 const AUTONOMY = `
   <section class="card">
     <h2 class="card__title">Line following</h2>
@@ -199,4 +233,4 @@ const EVENT_LOG = `
     <ol class="log" data-bind="log"></ol>
   </section>`
 
-export const PANEL_HTML = [ROBOT_STATUS, SAFETY, NAVIGATION, AUTONOMY, SENSORS, MOTORS, GRIPPER, PARAMETERS, CONTROLS, EVENT_LOG].join('')
+export const PANEL_HTML = [ROBOT_STATUS, SAFETY, NAVIGATION, PACKAGES, AUTONOMY, SENSORS, MOTORS, GRIPPER, PARAMETERS, CONTROLS, EVENT_LOG].join('')

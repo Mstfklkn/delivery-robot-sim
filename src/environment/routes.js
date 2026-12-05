@@ -5,6 +5,7 @@
  * only ever sees LDR readings, and the start pose comes from the route's 'start' station.
  */
 import { ENVIRONMENT } from '../utils/Constants.js'
+import { NETWORK_PACKAGE_LAYOUT, EMPTY_PACKAGE_LAYOUT } from '../packages/layouts.js'
 
 /**
  * Initial warehouse route (coordinates in metres, ground plane):
@@ -125,11 +126,17 @@ export const NETWORK_OBSTACLES = Object.freeze([
   { id: 'bollard-2', type: 'cylinder', kind: 'bollard', label: 'Bollard', x: 2.0, y: 0.5, radius: 0.05, height: 0.3 },
 ])
 
-/** Selectable scenes: the Phase 2 line route (default) and the Phase 4 network. */
+/**
+ * Selectable scenes: the Phase 2 line route (default) and the Phase 4 network, which also
+ * carries the Phase 5 package layout (a parcel waiting at PICKUP for DELIVERY).
+ */
 export const SCENES = Object.freeze({
-  line: Object.freeze({ id: 'line', label: 'Line route', route: DEFAULT_ROUTE, obstacles: DEFAULT_OBSTACLES, mission: Object.freeze(['start', 'delivery', 'end']) }),
+  line: Object.freeze({
+    id: 'line', label: 'Line route', route: DEFAULT_ROUTE, obstacles: DEFAULT_OBSTACLES,
+    mission: Object.freeze(['start', 'delivery', 'end']), packages: EMPTY_PACKAGE_LAYOUT,
+  }),
   network: Object.freeze({
     id: 'network', label: 'Warehouse network', route: WAREHOUSE_NETWORK, obstacles: NETWORK_OBSTACLES,
-    mission: Object.freeze(['START', 'PICKUP', 'DELIVERY', 'END']),
+    mission: Object.freeze(['START', 'PICKUP', 'DELIVERY', 'END']), packages: NETWORK_PACKAGE_LAYOUT,
   }),
 })

@@ -19,7 +19,9 @@ const RESET_PROMPT = 'Reset the EMERGENCY STOP?\n\nThe robot will remain stopped
  * @param {{keyboard, model, view, dashboard, confirm: (message: string) => boolean}} ui
  */
 export function createCommands(world, ui) {
-  const { robot, sim, logger, arbiter, line, safety, field, startPose, navigation } = world
+  const { robot, sim, logger, arbiter, line, safety, field, startPose, navigation, packages } = world
+  const missionActive = () => Boolean(navigation.mission.isDeliveryActive)
+  const gripperCommand = (action) => packages.manualGripper(action, { missionActive: missionActive() })
   const isAutonomous = () => arbiter.mode === CONTROL_SOURCES.AUTONOMOUS
   let placed = []
 
@@ -49,9 +51,11 @@ export function createCommands(world, ui) {
       line.disable('reset')
       arbiter.stop('reset') // drop any held request before teleporting the robot
       navigation.controller.position = null // re-localise at the start pose on the next navigation
+      navigation.mission.reset()
       line.reset()
       safety.reset() // re-validates the ultrasonic; the E-stop latch is NOT cleared
       robot.resetPose(startPose)
+      packages.resetAll() // initial package layout (a simulation reset, like the robot pose)
       ui.model.sync(robot)
       ui.view.jumpTo(ui.model.root)
       logger.info(CAT.SYSTEM, 'Robot reset to the start station')
@@ -78,11 +82,11 @@ export function createCommands(world, ui) {
       ui.keyboard.releaseAll()
       safety.resetEmergencyStop({ confirmed: true })
     },
-    gripper: () => {
-      robot.gripper.toggle()
-      const closing = robot.gripper.isCommandedClosed
-      logger.info(CAT.GRIPPER, `Gripper ${closing ? 'closing' : 'opening'} → ${robot.gripper.servo.target}°`)
-    },
+    // Manual gripper tests go through the package system: refused while the E-stop is latched,
+    // while a mission owns the gripper, and (open) while a package is attached
+    gripper: () => gripperCommand('toggle'),
+    gripperOpen: () => gripperCommand('open'),
+    gripperClose: () => gripperCommand('close'),
     camera: () => ui.dashboard.setCameraMode(ui.view.cycleCameraMode()),
     sensors: () => ui.model.setSensorVisualsVisible(!ui.model.sensorVisualsVisible),
     placeObstacle: () => {
@@ -117,6 +121,12 @@ export function createCommands(world, ui) {
       if (!navigation.restart()) logger.info(CAT.MISSION, 'Nothing to restart: choose a destination or start a mission')
     },
     stopNav: () => navigation.stop('operator'),
+    startDelivery: () => {
+      ui.keyboard.releaseAll()
+      navigation.startDelivery({ packageId: ui.dashboard.selectedPackage, destination: ui.dashboard.selectedPackageDestination })
+    },
+    createPackage: () => packages.createPackage({ destination: ui.dashboard.selectedPackageDestination }),
+    resetMission: () => navigation.resetMission(),
     clearBlocked: () => navigation.controller.clearUnavailable(),
     clearLog: () => {
       logger.clear()

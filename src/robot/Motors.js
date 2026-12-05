@@ -128,12 +128,17 @@ export class MotorDriver {
   }
 }
 
-/** Builds DCMotor parameters from the simulation config. */
-export function motorParamsFromConfig(config) {
+/**
+ * Builds DCMotor parameters from the simulation config. A payload (kg) scales acceleration
+ * and deceleration by robotMass / (robotMass + payload): the same motor force moves more
+ * mass. Without a payload the factor is exactly 1.
+ */
+export function motorParamsFromConfig(config, payloadKg = 0) {
+  const factor = payloadKg > 0 && config.robotMassKg ? config.robotMassKg / (config.robotMassKg + payloadKg) : 1
   return {
     maxSpeed: config.maxSpeed,
-    acceleration: config.motorAcceleration,
-    deceleration: config.motorDeceleration,
+    acceleration: config.motorAcceleration * factor,
+    deceleration: config.motorDeceleration * factor,
     wheelRadius: config.wheelRadius,
   }
 }
