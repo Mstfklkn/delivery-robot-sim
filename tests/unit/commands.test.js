@@ -169,3 +169,30 @@ describe('commands release held keys and clear held requests (review)', () => {
     expect(w.arbiter.applied).toEqual({ left: 0, right: 0 })
   })
 })
+
+describe('navigation commands (Phase 4)', () => {
+  it('navigate, startMission, stopNav, restartNav and clearBlocked drive the navigation system', () => {
+    const { w, ui, commands, run } = setup()
+    ui.dashboard.selectedDestination = 'delivery'
+    commands.navigate()
+    expect(w.navigation.controller.target).toBe('delivery')
+    expect(w.arbiter.mode).toBe('AUTONOMOUS')
+    run(1)
+    commands.stopNav()
+    expect(w.navigation.controller.status).toBe('IDLE')
+    expect(w.arbiter.mode).toBe('MANUAL')
+    commands.restartNav()
+    expect(w.navigation.controller.target).toBe('delivery')
+    w.navigation.controller.unavailable = new Set(['x'])
+    commands.clearBlocked()
+    expect(w.navigation.controller.unavailable.size).toBe(0)
+    commands.stopNav()
+    w.navigation.lastTarget = null
+    w.navigation.mission.reset()
+    commands.restartNav()
+    expect(w.logger.entries.some((e) => /Nothing to restart/.test(e.message))).toBe(true)
+    commands.startMission() // createWorld() without a mission: refused gracefully
+    expect(w.navigation.mission.status).toBe('IDLE')
+    expect(w.logger.entries.some((e) => /No mission defined/.test(e.message))).toBe(true)
+  })
+})

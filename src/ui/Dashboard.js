@@ -20,6 +20,10 @@ const STATUS_TONE = Object.freeze({
   CLEAR: 'ok', INITIALIZING: 'muted', OBSTACLE_STOP: 'warn', EMERGENCY_STOP: 'danger',
 })
 const ULTRA_TONE = Object.freeze({ VALID: 'ok', NO_ECHO: 'muted', INVALID: 'warn', FAULT: 'danger' })
+const NAV_TONE = Object.freeze({
+  IDLE: 'muted', FOLLOWING: 'ok', APPROACHING: 'accent', TURNING: 'accent', BLOCKED: 'warn', ARRIVED: 'ok',
+  UNREACHABLE: 'danger', FAILED: 'danger', RUNNING: 'ok', DWELLING: 'accent', COMPLETE: 'ok', ABORTED: 'warn',
+})
 /** Distance shown by the full width of the ultrasonic bar (cm). */
 const ULTRA_SCALE_CM = 50
 
@@ -29,7 +33,7 @@ export class Dashboard {
    * @param {{onCommand: (name: string) => void, onParam?: (key: string, value: number) => void,
    *          onControllerMode?: (mode: string) => void}} handlers
    */
-  constructor({ panel, topbar, overlay, app }, { onCommand, onParam = () => {}, onControllerMode = () => {} }) {
+  constructor({ panel, topbar, overlay, app }, { onCommand, onParam = () => {}, onControllerMode = () => {}, onScene = () => {} }) {
     panel.innerHTML = PANEL_HTML // static markup only — no simulation data interpolated
     this.app = app ?? null
     this.bindings = new Map()
@@ -49,6 +53,29 @@ export class Dashboard {
       this.controllerSelect.blur()
     })
     this.params = new ParameterPanel(this.bindings.get('params'), onParam)
+    this.destinationSelect = panel.querySelector('[data-control="destination"]')
+    this.sceneSelect = panel.querySelector('[data-control="scene"]')
+    this.sceneSelect.addEventListener('change', () => onScene(this.sceneSelect.value))
+  }
+
+  /** Fills the destination list (navigation graph stations and dead ends). */
+  setDestinations(nodes, selected) {
+    const options = nodes.map((n) => {
+      const option = document.createElement('option')
+      option.value = n.id
+      option.textContent = n.type === 'DEAD_END' ? `${n.id} (dead end)` : n.label ?? n.id
+      return option
+    })
+    this.destinationSelect.replaceChildren(...options)
+    if (selected) this.destinationSelect.value = selected
+  }
+
+  get selectedDestination() {
+    return this.destinationSelect.value
+  }
+
+  setScene(sceneId) {
+    this.sceneSelect.value = sceneId
   }
 
   set(key, text) {
@@ -88,6 +115,24 @@ export class Dashboard {
     this.set('gripperState', t.gripper.state)
     if (t.line) this.updateLine(t.line)
     if (t.safety) this.updateSafety(t.safety)
+    if (t.navigation) this.updateNavigation(t.navigation)
+  }
+
+  updateNavigation(nav) {
+    const m = nav.mission
+    this.setChip('missionStatus', m.status === 'DWELLING' ? `DWELLING ${(m.dwellLeftMs / 1000).toFixed(1)} s` : m.status, NAV_TONE[m.status])
+    this.set('missionPlan', m.stations.length ? m.stations.map((s, i) => (i === m.legIndex ? `[${s}]` : s)).join(' → ') : '—')
+    this.setChip('navStatus', nav.reason && nav.status !== 'FOLLOWING' ? `${nav.status} · ${nav.reason}` : nav.status, NAV_TONE[nav.status])
+    this.set('navTarget', nav.target ?? '—')
+    this.set('navRoute', nav.route.length ? nav.route.join(' → ') : '—')
+    this.set('navSegment', nav.segment ? `${nav.segment}${nav.travelled !== null ? ` · ${formatNumber(nav.travelled, 2)} m` : ''}` : '—')
+    this.setChip('navDecision', nav.nextDecision ?? '—', nav.nextDecision ? 'accent' : 'muted')
+    this.set('navExpected', nav.expected ?? '—')
+    const r = nav.recovery
+    this.setChip('navRecovery', r.active ? `${r.reason} · ${(r.elapsedMs / 1000).toFixed(1)} s` : 'none', r.active ? 'warn' : 'muted')
+    this.set('navBlocked', String(nav.unavailable.length / 2))
+    this.set('navRecalcs', String(nav.recalculations))
+    this.set('navLastEvent', nav.lastEvent ? `${formatSimTime(nav.lastEvent.time)}  ${nav.lastEvent.message}` : '—')
   }
 
   updateSafety(safety) {

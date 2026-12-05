@@ -20,7 +20,8 @@ npm run build
 | 1 | Vite/Three.js, warehouse, robot model, differential drive, keyboard | **done** |
 | 2 | Track geometry, virtual LDRs, line following, marker detection | **done** |
 | 3 | HC-SR04 ray casting, obstacles, obstacle stop/resume, safety arbitration, emergency stop | **done** |
-| 4 | Gripper package pickup/release | planned (servo + jaws already animate) |
+| 4 | Graph navigation: junction decisions, route planning, re-routing, dead ends, missions | **done** |
+| 4b | Gripper package pickup/release | planned for Phase 5 (servo + jaws already animate) |
 | 5 | State machine (IDLE … COMPLETE) | planned |
 | 6 | Full dashboard & telemetry | partial (status, safety, line following, LDRs, motors, gripper, parameters, log) |
 | 7 | Mission scenario tests | planned |
@@ -103,6 +104,90 @@ communication is implemented. A command watchdog drops a held ARDUINO command af
 without an update, so a dead link cannot keep the motors running.
 
 Mouse: drag to orbit, scroll to zoom, right-drag to pan (follow/free camera).
+
+## Autonomous navigation (Phase 4)
+
+Two scenes: the Phase 2 **line route** (default) and the **warehouse network**
+(`?scene=network`, or the *Scene* selector in the Navigation panel), an aisle grid with
+four-way crossings, T-junctions, a curved corner, two dead ends and START / PICKUP /
+DELIVERY / END stations.
+
+```
+src/navigation/
+  NavigationGraph.js     graph built from the track geometry; turn classification; expected LDR signatures
+  PathPlanner.js         Dijkstra / A* over (node, arrival edge) states with turn costs
+  IntersectionDetector.js LDR pulse patterns: BOTH, LEFT, RIGHT, LINE_END
+  Odometry.js            wheel-rotation odometry (distance, heading)
+  ManeuverExecutor.js    approach (forward/back onto a node) and pivot-until-line turns
+  NavigationController.js route execution, localisation, stand-off, re-planning, recovery
+  RecoveryController.js  recovery bookkeeping and timeout
+  MissionManager.js      START → PICKUP → DELIVERY → END legs with station dwell
+  NavigationSystem.js    wiring: graph + controller + mission, plugged into LineFollowingSystem
+```
+
+**Graph.** `buildNavigationGraph(track)` scans every pair of paths for crossings and T-joins
+(1 cm sampling refined by ternary search), adds path ends and stations (marker pads without a
+station become station nodes too), and merges events closer than 2 cm into nodes. Nodes are
+classified by their branches: `FOUR_WAY`, `T_JUNCTION`, `CORNER`, `PASS`, `DEAD_END`,
+`STATION`. Edges are the stretches of tape between consecutive nodes, in both directions, with
+arc length and departure/arrival headings. Because the graph comes from the same compiled
+track the sensors and renderer use, the map cannot disagree with the tape.
+
+**Planning.** `planRoute()` searches states *(node, edge used to arrive)*, so the cost of a
+turn depends on the direction of travel: cost = Σ length + 0.3 m per 90° turn + 0.8 m per
+U-turn. Dijkstra by default; A* with the straight-line heuristic gives the same optimum
+(tested on every station pair). It can start at a node with a heading or part-way along an
+edge (continue, or U-turn back), skips unavailable edges, and returns `null` when the target is
+unreachable.
+
+**Execution.** The controller tells the existing line follower what to do and never drives
+the motors itself: every command still goes through the `ControlArbiter` and the Phase 3
+safety layers.
+- **Along an edge** it fuses wheel odometry with LDR observations. The map predicts where the
+  next node is and what the sensors will see there: a bar under both sensors, a one-sided
+  branch, the end of the line, or a marker. An observation inside a small window around the
+  prediction confirms the node and re-anchors odometry. Missing a mandatory observation is
+  reported as a deviation.
+- **At a node** it goes straight on (keeps following), or, for LEFT / RIGHT / U-turn, drives
+  the axle onto the node and then pivots until the leading LDR crosses the new line. The robot
+  is never teleported.
+- **Obstacles on the route.** An obstacle on the route within the stand-off distance (30 cm,
+  always beyond the safety layer's resume distance) makes it stop and wait (`BLOCKED`). If the
+  obstacle is still there after `navBlockTimeoutMs`, the segment is marked unavailable and the
+  route is recalculated — but only if an alternative exists; otherwise the robot keeps waiting
+  (a cart crossing the only aisle is waited out, not abandoned). Turning back is a U-turn, or
+  backing onto the node it just left.
+- **Obstacles beyond a junction where it turns.** Judged from the echo's hit point: an obstacle
+  straight ahead past the node (within the robot's width) that driving onto the node would bring
+  inside the stop distance makes it turn on an arc of radius `ldrForwardOffset` instead (the arc
+  ends with the axle on the new branch). If even the arc would come too close, it stops before
+  the junction and waits, failing with a clear reason after `navRecoveryTimeoutMs`. It never
+  drives into the safety stop.
+- **Safety stops.** If an obstacle still comes closer than the safety stop distance, the Phase 3
+  safety layer holds the robot as before. Only an obstacle stop on the route counts toward the
+  blocked timeout; a sensor fault just pauses navigation. Separate holds do not add up. A hold
+  in the middle of a junction manoeuvre is bounded by `navRecoveryTimeoutMs`.
+- **Broken line.** If the tape ends where the map has a segment, that segment is marked
+  unavailable, the robot turns back, and the route is recalculated. A recovery must reach a
+  known node within `navRecoveryTimeoutMs`, otherwise navigation fails.
+- **Dead ends.** They can be targets: the end of the tape confirms arrival, and the next leg
+  starts with a U-turn.
+
+**Missions.** `MissionManager` runs the scene's station list (network: START → PICKUP →
+DELIVERY → END) leg by leg with a dwell at intermediate stations; package handling itself is
+Phase 5. The Space stop, the E-stop or any change of control source halts navigation and
+aborts the mission. Nothing restarts by itself; *Restart* re-localises from the current pose
+and starts again.
+
+**Dashboard / 3D.** The Navigation panel shows the scene, destination, mission and its progress,
+navigation status and reason, planned route, current segment, next decision, the expected
+sensor observation, recovery status, blocked segments and the last recalculation. In 3D, node
+rings are coloured by type (green station, blue four-way, amber T, red dead end), the
+remaining route is a blue band over the tape and blocked segments are red.
+
+**Tinkercad.** See [`docs/TINKERCAD_AUTONOMY_ROADMAP.md`](docs/TINKERCAD_AUTONOMY_ROADMAP.md)
+for how these capabilities map onto the two-Arduino hardware, and what Tinkercad cannot
+reproduce. The Tinkercad project itself was not changed.
 
 ## Physics model
 
@@ -196,6 +281,11 @@ max sensor-to-line error 6.1 mm; PID in 30.8 s with 3.1 mm; at full PWM, PID tak
 | `ultrasonicNoiseCm` | 0 | 0–5 | Gaussian distance noise σ |
 | `obstacleClearSamples` | 3 | 1–10 | valid clear readings needed to release an obstacle stop |
 | `sensorFaultSamples` | 2 | 1–10 | invalid/failed readings that raise `SENSOR_FAULT` |
+| `navStandoffCm` | 30 cm | 21–100 | navigation stops this far from an obstacle on its route (at least resume distance + 5) |
+| `navBlockTimeoutMs` | 8000 ms | 1000–60000 | blocked this long → segment unavailable, re-plan |
+| `navTurnPwm` | 110 | 60–255 | pivot duty for junction turns and U-turns |
+| `navStationDwellMs` | 1500 ms | 0–10000 | mission pause at intermediate stations |
+| `navRecoveryTimeoutMs` | 20000 ms | 2000–60000 | recovery must reach a known node within this time |
 
 All values are validated (`validateParam`, `mergeConfig`, plus cross-field checks such as
 `obstacleClearCm > obstacleThresholdCm` and `linePresenceLevel > ldrThreshold`); the config
@@ -254,4 +344,18 @@ rendering reads state and never writes it back.
   than that, in which case the collision constraint is the last line of defence.
 * The collision constraint stops the robot instantly (no impact dynamics or bounce).
 * The ARDUINO source is an interface only (no serial transport).
+* Navigation relies on wheel odometry (perfect in the simulation: no wheel slip). One-sided
+  side-branch pulses are only trusted within ±5 cm of the predicted node; otherwise such nodes
+  are passed by odometry alone. The real robot's TT motors have no encoders (see the Tinkercad
+  roadmap).
+* Start-up localisation (and *Restart*) uses the robot's known pose, like an operator placing
+  it on the track; while navigating, only odometry and the sensors are used.
+* Segments marked unavailable stay so for the rest of that navigation or mission. A new
+  operator command (*Navigate*, *Start mission*, *Restart*) or *Clear blocked* makes them
+  available again; there is no time-based expiry. A planned U-turn is executed only when the
+  safety layer allows motion.
+* An obstacle within about 21 cm beyond a junction where the robot must turn cannot be passed
+  safely (neither a pivot nor an arc turn keeps the stop distance); the robot waits and then
+  fails with "junction obstructed".
+* Junction turns assume roughly perpendicular branches; very acute branches are not supported.
 * Sensor offsets and the presence logic assume the 20 mm tape of the default route.

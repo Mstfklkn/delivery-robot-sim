@@ -46,11 +46,17 @@ export class LineFollowingSystem {
     this.markerEvents = 0
     this.step = this.step.bind(this)
     this.listeners = []
+    this.navigator = null // Phase 4: NavigationSystem takes over control while active
     arbiter.onModeChange(({ to, reason }) => {
       if (to === CONTROL_SOURCES.AUTONOMOUS || this.follower.status === FOLLOWER_STATUS.DISABLED) return
       this.follower.stop()
       this.logger.info(CAT.STATE, `Line following stopped (${reason || `control passed to ${to}`})`)
     })
+  }
+
+  /** @param {{active: boolean, onSample: Function, onSafetyHold: Function}} navigator */
+  setNavigator(navigator) {
+    this.navigator = navigator
   }
 
   get controllerMode() {
@@ -136,8 +142,25 @@ export class LineFollowingSystem {
       this.marker.reset() // markers are a line-following event; parking on a crossing is not one
       return
     }
-    if (this.applySafetyHold()) return
-    this.updateMarker(reading, sampleDt * 1000, config)
+    if (this.applySafetyHold()) {
+      if (this.navigator?.active) {
+        this.navigator.onSafetyHold(sampleDt * 1000, config, this.safety?.blockingState ?? null, this.safety?.latest ?? null)
+      }
+      return
+    }
+    const markerEvent = this.updateMarker(reading, sampleDt * 1000, config)
+
+    if (this.navigator?.active) {
+      // Navigation decides between following the line and junction maneuvers; the command
+      // still goes through the arbiter and every safety layer
+      const navCommand = this.navigator.onSample({
+        reading, dtMs: sampleDt * 1000, config, follower: this.follower, ultrasonic: this.safety?.latest ?? null, markerEvent,
+      })
+      this.lastCommand = navCommand
+      this.arbiter.submit(CONTROL_SOURCES.AUTONOMOUS, navCommand.left, navCommand.right)
+      this.logFollowerEvents()
+      return
+    }
 
     const command = this.follower.update(reading, config, sampleDt)
     this.lastCommand = command
@@ -172,17 +195,19 @@ export class LineFollowingSystem {
 
   updateMarker(reading, dtMs, config) {
     const bothBlack = reading.left.black && reading.right.black
-    if (!this.marker.update(bothBlack, dtMs, config.deliveryMarkerMs).event) return
+    if (!this.marker.update(bothBlack, dtMs, config.deliveryMarkerMs).event) return false
     this.markerEvents += 1
     const { x, y } = this.robot.pose
     this.logger.info(CAT.MISSION, `Delivery marker detected at (${x.toFixed(2)}, ${y.toFixed(2)})`)
     this.emit('MARKER', { x, y })
+    if (this.navigator?.active) return true // navigation interprets markers (target or landmark)
     if (this.follower.status === FOLLOWER_STATUS.FOLLOWING) {
       // Phase 2 behaviour: stop on the marker. The DELIVERY state machine arrives in Phase 5.
       this.follower.holdAtMarker()
       this.arbiter.submit(CONTROL_SOURCES.AUTONOMOUS, 0, 0)
       this.logger.info(CAT.MOTION, 'Stopped at delivery marker')
     }
+    return true
   }
 
   logFollowerEvents() {

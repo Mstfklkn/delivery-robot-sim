@@ -19,7 +19,7 @@ const RESET_PROMPT = 'Reset the EMERGENCY STOP?\n\nThe robot will remain stopped
  * @param {{keyboard, model, view, dashboard, confirm: (message: string) => boolean}} ui
  */
 export function createCommands(world, ui) {
-  const { robot, sim, logger, arbiter, line, safety, field, startPose } = world
+  const { robot, sim, logger, arbiter, line, safety, field, startPose, navigation } = world
   const isAutonomous = () => arbiter.mode === CONTROL_SOURCES.AUTONOMOUS
   let placed = []
 
@@ -48,6 +48,7 @@ export function createCommands(world, ui) {
       ui.keyboard.releaseAll()
       line.disable('reset')
       arbiter.stop('reset') // drop any held request before teleporting the robot
+      navigation.controller.position = null // re-localise at the start pose on the next navigation
       line.reset()
       safety.reset() // re-validates the ultrasonic; the E-stop latch is NOT cleared
       robot.resetPose(startPose)
@@ -103,6 +104,20 @@ export function createCommands(world, ui) {
       logger.info(CAT.SAFETY, `Service cart ${cart.visible ? 'removed' : 'returned'}`)
     },
     toggleFault: () => safety.setSensorFault(!safety.ultrasonic.fault),
+    navigate: () => {
+      ui.keyboard.releaseAll()
+      navigation.navigateTo(ui.dashboard.selectedDestination)
+    },
+    startMission: () => {
+      ui.keyboard.releaseAll()
+      navigation.startMission()
+    },
+    restartNav: () => {
+      ui.keyboard.releaseAll()
+      if (!navigation.restart()) logger.info(CAT.MISSION, 'Nothing to restart: choose a destination or start a mission')
+    },
+    stopNav: () => navigation.stop('operator'),
+    clearBlocked: () => navigation.controller.clearUnavailable(),
     clearLog: () => {
       logger.clear()
       ui.dashboard.clearLog()

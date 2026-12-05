@@ -150,6 +150,16 @@ export const PARAM_SCHEMA = Object.freeze({
     description: 'Consecutive valid readings at/over the clear distance needed to release an obstacle stop.' },
   sensorFaultSamples: { label: 'Fault confirmations', unit: 'samples', min: 1, max: 10, step: 1, default: 2,
     description: 'Consecutive invalid/failed readings that raise SENSOR_FAULT.' },
+  navStandoffCm: { label: 'Navigation stand-off', unit: 'cm', min: 21, max: 100, step: 1, default: 30,
+    description: 'Navigation stops this far from an obstacle on its route (before the safety stop) to decide whether to wait or re-route.' },
+  navBlockTimeoutMs: { label: 'Blocked-route timeout', unit: 'ms', min: 1000, max: 60000, step: 500, default: 8000,
+    description: 'An obstacle on the route this long marks the segment unavailable and triggers re-planning.' },
+  navTurnPwm: { label: 'Navigation turn speed', unit: 'PWM', min: 60, max: 255, step: 1, default: 110,
+    description: 'Pivot duty for junction turns and U-turns.' },
+  navStationDwellMs: { label: 'Station dwell', unit: 'ms', min: 0, max: 10000, step: 100, default: 1500,
+    description: 'Mission pause at each intermediate station (pickup/delivery mechanics arrive in Phase 5).' },
+  navRecoveryTimeoutMs: { label: 'Recovery timeout', unit: 'ms', min: 2000, max: 60000, step: 500, default: 20000,
+    description: 'A recovery (U-turn and return) must reach a known node within this time or navigation fails.' },
   sensorSampleIntervalMs: { label: 'Sensor sample interval', unit: 'ms', min: 5, max: 500, step: 5, default: 20,
     description: 'How often the virtual sensors are sampled.' },
   deliveryMarkerMs: { label: 'Marker dwell time', unit: 'ms', min: 100, max: 3000, step: 50, default: 600,
@@ -209,6 +219,15 @@ export function requiredStopDistanceCm(config) {
   const latency = v * (config.ultrasonicIntervalMs / 1000)
   const overhang = ROBOT_DIMENSIONS.footprintFront - ROBOT_DIMENSIONS.ultrasonicForwardOffset
   return (braking + latency + overhang) * 100
+}
+
+/**
+ * Distance (cm) at which navigation stops for an obstacle on its route: the configured
+ * stand-off, but always beyond the safety layer's resume distance so navigation decides
+ * (wait / re-route) before the obstacle safety stop engages.
+ */
+export function effectiveStandoffCm(config) {
+  return Math.max(config.navStandoffCm, config.obstacleClearCm + 5)
 }
 
 /** Checks constraints between parameters that individual ranges cannot express. */
