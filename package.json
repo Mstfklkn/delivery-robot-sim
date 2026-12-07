@@ -8,10 +8,17 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run && node firmware/tools/host-tests.mjs",
+    "test:js": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:firmware": "node firmware/tools/host-tests.mjs",
+    "firmware:bundle": "node firmware/tools/bundle.mjs",
+    "firmware:check": "node firmware/tools/bundle.mjs --check",
+    "firmware:compile": "node firmware/tools/compile-avr.mjs",
+    "firmware:setup": "node firmware/tools/setup-avr.mjs",
+    "validate": "npm test && npm run firmware:check && npm run firmware:compile && npm run build && npm run test:e2e"
   },
   "engines": {
     "node": ">=20"

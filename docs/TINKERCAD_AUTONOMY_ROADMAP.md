@@ -3,8 +3,24 @@
 How the capabilities of the 3D simulator can be implemented on the **existing two-Arduino
 Tinkercad project** — and where Tinkercad or the hardware cannot match the simulator.
 
-> **Status: plan only.** Nothing in this document is implemented in Tinkercad yet, and the
-> Tinkercad code was not modified during Phase 4. The 3D simulator's navigation does **not**
+> **Status (Phase 6):** the Arduino 1 firmware now exists — see
+> [`ARDUINO1_FIRMWARE.md`](ARDUINO1_FIRMWARE.md).
+> * **Done:** items 1–3 and 5–6 of § 11 and the Arduino 1 side of item 4. That covers line
+>   following, the obstacle gate, the E-stop latch (software only, no input is wired), the
+>   mission FSM, servo pickup / delivery and the junction decision queue. Added on top:
+>   EEPROM-persisted LDR calibration.
+> * **Evidence:** 105 host tests, and an ATmega328P compile with avr-gcc and arduino-cli
+>   (23.6 KB flash, 975 B static SRAM).
+> * **Not done:** it has not yet been run in Tinkercad or on hardware, and the Arduino 2 LCD
+>   layout of item 4 is Phase 7.
+> * **Pin table correction (Phase 6):** the link to Arduino 2 uses **SoftwareSerial on
+>   A2/A3**, not D0/D1, so only A4/A5 are free.
+> * **Calibration:** the threshold approach below was replaced by a per-sensor white/black
+>   calibration with hysteresis. Track geometry requirements are in
+>   [`ARDUINO1_FIRMWARE.md` § 4.4](ARDUINO1_FIRMWARE.md#44-track-geometry-requirements).
+>
+> **Original status (Phase 4): plan only.** Nothing in this document was implemented in
+> Tinkercad, and the Tinkercad code was not modified during Phase 4. The 3D simulator's navigation does **not**
 > automatically exist on the Arduino; each item below must be written, wired and tested
 > separately. Tinkercad cannot be connected to this browser simulator (no serial link).
 
@@ -24,10 +40,11 @@ Tinkercad project** — and where Tinkercad or the hardware cannot match the sim
 | D10 | Buzzer | digital only while `Servo` is attached (Timer1) |
 | D11 | L293D EN2 (right PWM) | Timer2 PWM |
 | D12 / D13 | HC-SR04 TRIG / ECHO | |
-| D0 / D1 | Hardware serial to Arduino 2 | shared with USB/Serial Monitor |
-| **A2–A5** | **free** | usable as digital pins — see Emergency Stop |
+| A2 / A3 | SoftwareSerial RX / TX — **A3 TX → Arduino 2 D2** (one-way link) | corrected in Phase 6 |
+| D0 / D1 | USB serial (Serial Monitor) | diagnostics only |
+| **A4–A5** | **free** | usable as digital pins — see Emergency Stop |
 
-**Arduino 2 — display controller**: 16×2 LCD; `SoftwareSerial` RX D2 / TX D3 receiving the
+**Arduino 2 — display controller**: 16×2 LCD; `SoftwareSerial` RX D2 (from Arduino 1 A3) receiving the
 existing protocol (`S:STATE`, `E:EVENT`, `D:left,right,distance`, `H` heartbeat).
 
 **Timer constraints to respect**
@@ -66,7 +83,7 @@ The Arduino has no map localisation and no wheel encoders, so use **junction cou
   approached from its stem). Both black ≥ 600 ms = station marker. Side branches (one sensor
   only) cannot be told apart from steering corrections on two sensors — design routes so that
   every decision point presents a bar to both sensors, or add a third (centre) LDR on a free
-  analog pin (A2–A5).
+  analog pin (A4 or A5 — A2/A3 carry the link to Arduino 2).
 - **Route:** store the plan as a list of decisions per junction, computed offline from the
   simulator's planner, e.g. `const char route[] = {'S','L','S','R','M'};` (S = straight,
   L/R = turn, M = expect marker). Increment an index at every detected bar.
@@ -107,7 +124,7 @@ checks the safety state **before** writing EN/IN pins, so no code path can bypas
 
 The start button (D2) is the only operator input. Options, in order of preference:
 
-1. **Dedicated E-stop button on A2** (free pin, `INPUT_PULLUP`, normally-closed contact so a
+1. **Dedicated E-stop button on A4** (free pin, `INPUT_PULLUP`, normally-closed contact so a
    broken wire also stops). Read it every loop iteration (and/or a pin-change interrupt).
 2. Re-use D2: a long press (> 1 s) while running = E-stop. Simpler but less robust.
 
@@ -170,7 +187,7 @@ L512 R498 D 34cm
 
 1. Line following with `millis()` timing and calibrated threshold.
 2. HC-SR04 measurement plus obstacle stop and resume in a single `setMotors()` gate.
-3. Emergency Stop on A2 (latched, reset by long press).
+3. Emergency Stop on A4 (latched, reset by long press).
 4. Mission state machine with `S:` and `E:` frames, and the LCD layout on Arduino 2.
 5. Servo pickup and delivery.
 6. Junction counting with a stored decision list. Consider a third LDR.

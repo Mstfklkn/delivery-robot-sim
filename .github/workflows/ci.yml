@@ -1,4 +1,5 @@
-# Validation from a clean machine: unit + integration tests, production build and browser E2E.
+# Full validation from a clean machine: simulator + firmware tests, Tinkercad bundle check,
+# ATmega328P compile with the pinned Arduino toolchain, production build and browser E2E.
 name: CI
 
 on:
@@ -25,8 +26,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Unit + integration tests (Vitest)
+      - name: Unit + integration tests (Vitest) and firmware host tests (C++)
         run: npm test
+      - name: Tinkercad bundle is up to date
+        run: npm run firmware:check
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install the pinned AVR toolchain (arduino:avr + Servo)
+        run: npm run firmware:setup
+      - name: Compile for the Arduino Uno (ATmega328P)
+        run: npm run firmware:compile
       - name: Production build
         run: npm run build
       - name: Install Chromium for Playwright
