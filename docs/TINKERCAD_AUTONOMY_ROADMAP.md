@@ -3,6 +3,17 @@
 How the capabilities of the 3D simulator can be implemented on the **existing two-Arduino
 Tinkercad project** — and where Tinkercad or the hardware cannot match the simulator.
 
+> **Status (Phase 7):** the Arduino 2 LCD telemetry display now exists — see
+> [`ARDUINO2_TELEMETRY.md`](ARDUINO2_TELEMETRY.md). With it, all six items of § 11 exist in
+> software, including the Arduino 2 side of item 4.
+> * **Done:** frame parser, link monitor (`NO LINK` after 1.5 s, automatic recovery, no stale
+>   values shown as live), five 16×2 screens with a button on the free pin D4, and flicker-free
+>   LCD updates. On Arduino 1, `S:` is now also repeated every 2 s (backward compatible).
+> * **Evidence:** 39 host tests, including the Arduino 1 → 2 link end to end, and an
+>   ATmega328P compile (11.9 KB flash, 791 B static SRAM).
+> * **Not done:** neither Arduino has been run in Tinkercad or on hardware. No Tinkercad
+>   access was available; the manual procedure is in `ARDUINO2_TELEMETRY.md` § 8.
+>
 > **Status (Phase 6):** the Arduino 1 firmware now exists — see
 > [`ARDUINO1_FIRMWARE.md`](ARDUINO1_FIRMWARE.md).
 > * **Done:** items 1–3 and 5–6 of § 11 and the Arduino 1 side of item 4. That covers line
@@ -44,8 +55,10 @@ Tinkercad project** — and where Tinkercad or the hardware cannot match the sim
 | D0 / D1 | USB serial (Serial Monitor) | diagnostics only |
 | **A4–A5** | **free** | usable as digital pins — see Emergency Stop |
 
-**Arduino 2 — display controller**: 16×2 LCD; `SoftwareSerial` RX D2 (from Arduino 1 A3) receiving the
-existing protocol (`S:STATE`, `E:EVENT`, `D:left,right,distance`, `H` heartbeat).
+**Arduino 2 — display controller**: 16×2 LCD (RS D8, E D9, D4–D7 on D10–D13); `SoftwareSerial`
+RX D2 (from Arduino 1 A3) receiving the existing protocol (`S:STATE`, `E:EVENT`,
+`D:left,right,distance`, `H` heartbeat). Phase 7 adds a screen button on D4 (to GND) and uses
+D3 as the unconnected SoftwareSerial TX; everything else is unchanged.
 
 **Timer constraints to respect**
 - `Servo` (Timer1) disables `analogWrite` on D9 and D10. The LED and buzzer stay on/off
@@ -152,6 +165,15 @@ can be added as sub-states of `FOLLOW_LINE`.
   regulator, not from the 5 V pin, on real hardware.
 
 ## 9. LCD telemetry (Arduino 2)
+
+> **Implemented in Phase 7** ([`ARDUINO2_TELEMETRY.md`](ARDUINO2_TELEMETRY.md)). It differs
+> from the suggestion below:
+> * five screens instead of one, because a 16×2 line cannot hold a state, an event and three
+>   values legibly;
+> * `NO LINK` after 1.5 s (three missed heartbeats) instead of 2 s;
+> * `D:` arrives every 250 ms, not every 100 ms.
+>
+> The original suggestion is kept below for reference.
 
 Keep the protocol. Suggested 16×2 layout:
 

@@ -7,15 +7,15 @@ L293D-driven pair of TT gear motors and an SG90 servo gripper.
 ```bash
 npm install
 npm run dev          # http://localhost:5173
-npm test             # Vitest unit + integration tests AND the Arduino 1 firmware host tests (C++)
+npm test             # Vitest unit + integration tests AND the firmware host tests (C++, Arduino 1 and 2)
 npm run test:js      # Vitest only
 npm run test:coverage
 npm run test:e2e     # Playwright browser tests (first run: npx playwright install chromium)
 npm run build
-npm run test:firmware      # only the Arduino 1 firmware host tests (system C++ compiler)
-npm run firmware:bundle    # regenerate the single-file Tinkercad sketch
+npm run test:firmware      # only the firmware host tests: Arduino 1, Arduino 2 + link (system C++ compiler)
+npm run firmware:bundle    # regenerate the single-file Tinkercad sketches (Arduino 1 and 2)
 npm run firmware:setup     # once: pinned AVR toolchain via arduino-cli (brew install arduino-cli)
-npm run firmware:compile   # compile the Tinkercad sketch for the Arduino Uno, report flash / SRAM
+npm run firmware:compile   # compile both Tinkercad sketches for the Arduino Uno, report flash / SRAM
 npm run validate           # everything above that CI runs: tests, bundle check, Uno compile, build, E2E
 ```
 
@@ -28,8 +28,8 @@ npm run validate           # everything above that CI runs: tests, bundle check,
 | 3 | HC-SR04 ray casting, obstacles, obstacle stop/resume, safety arbitration, emergency stop | **done** |
 | 4 | Graph navigation: junction decisions, route planning, re-routing, dead ends, missions | **done** |
 | 5 | Packages, gripper contact model, pickup / transport / delivery, delivery mission state machine | **done** |
-| 6 | Arduino 1 firmware: line following, route junction decisions, HC-SR04 safety, gripper, mission FSM, telemetry, EEPROM LDR calibration | **software done**: 105 host tests, compiled for the ATmega328P (73 % flash, 48 % static SRAM). **Not yet run in Tinkercad or on hardware.** |
-| 7 | Arduino 2 LCD controller and the complete inter-Arduino link | planned |
+| 6 | Arduino 1 firmware: line following, route junction decisions, HC-SR04 safety, gripper, mission FSM, telemetry, EEPROM LDR calibration | **software done**: 110 host tests, compiled for the ATmega328P (74 % flash, 48 % static SRAM). **Not yet run in Tinkercad or on hardware.** |
+| 7 | Arduino 2 LCD telemetry display: protocol parser, link monitor, five 16×2 screens, screen button; Arduino 1 `S:` repeat | **software done**: 39 host tests incl. the Arduino 1 → 2 link end to end, compiled for the ATmega328P (37 % flash, 39 % static SRAM). **Not yet run in Tinkercad or on hardware.** |
 | — | Simulator dashboard & telemetry | partial (status, safety, navigation, packages, line following, LDRs, motors, gripper, parameters, log) |
 | — | Browser ↔ hardware bridge (`S:` `E:` `D:` `H` protocol into the simulator) | planned (interface only: `ArduinoControlSource`) |
 
@@ -447,6 +447,37 @@ Full documentation: [`docs/ARDUINO1_FIRMWARE.md`](docs/ARDUINO1_FIRMWARE.md). It
 architecture, state machine, pin map, timer conflicts, memory budget, wiring, **track geometry
 requirements** (LDR spacing vs. tape width), calibration, test scenarios, limitations and
 deployment.
+
+## Arduino 2 LCD telemetry display (Phase 7)
+
+Arduino 2 ([`firmware/arduino2/`](firmware/arduino2/)) receives Arduino 1's telemetry
+(`S:` state, `E:` event, `D:left,right,distance`, `H` heartbeat; A3 → D2, 9600 baud, one-way)
+and shows it on the 16×2 LCD. It is independent: Arduino 1 never waits for it, and it cannot
+move the robot.
+
+- **Five screens**, cycled with a push button on D4: main (state + link), sensors (LDRs,
+  distance), mission progress (pickup › carrying › delivery › done, and where a mission
+  stopped), last event with its age, and link diagnostics.
+- **Reliable link handling:**
+  * non-blocking, bounded reception;
+  * exact frame parsing, with every malformed, unknown, out-of-range or over-long line rejected
+    and counted;
+  * `NO LINK` after 1.5 s without a valid frame, and automatic recovery;
+  * old sensor values or an old state are never shown as live.
+- **No flicker:** the LCD is refreshed at 5 Hz, and only changed characters are written.
+- **One backward-compatible protocol addition:** Arduino 1 repeats `S:<STATE>` every 2 s, so a
+  display that starts late or reconnects learns the state without waiting for a change.
+
+| Pin | Use | Pin | Use |
+|---|---|---|---|
+| D2 | link RX ← Arduino 1 A3 | D8 / D9 | LCD RS / E |
+| D3 | SoftwareSerial TX (unused, leave open) | D10–D13 | LCD D4–D7 |
+| D4 | screen button to GND (new) | D0 / D1 | USB serial, 115200 (debug: `v` echo, `?` status) |
+
+Tinkercad: duplicate the circuit first, add the D4 button, and paste
+`firmware/dist/arduino2_tinkercad/arduino2_tinkercad.ino` into Arduino 2. Full documentation,
+the integration analysis and the manual test list are in
+[`docs/ARDUINO2_TELEMETRY.md`](docs/ARDUINO2_TELEMETRY.md).
 
 ## Physics model
 
