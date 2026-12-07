@@ -1,26 +1,18 @@
 import { test, expect } from '@playwright/test'
-
-function watchErrors(page) {
-  const errors = []
-  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()) })
-  page.on('pageerror', (err) => errors.push(err.message))
-  return errors
-}
+import { watchErrors, openApp, freeze, advance, runUntil, waitFrames } from './support/sim.js'
 
 async function ready(page) {
-  await page.goto('/?scene=network')
-  await page.waitForFunction(() => window.__adr && window.__adr.safety.state === 'CLEAR')
+  await openApp(page, { path: '/?scene=network', condition: (app) => app.safety.state === 'CLEAR' })
+  await freeze(page) // only the test advances the simulation from here on
 }
 
 /** Runs the real browser simulation faster than real time until the mission reaches `state`. */
-const fastForward = (page, state, seconds = 150) => page.evaluate(({ state, seconds }) => {
-  const { sim, navigation } = window.__adr
-  sim.pause()
-  let steps = 0
-  while (navigation.mission.state !== state && steps < seconds * 120) { sim.step(); steps++ }
-  sim.resume()
-  return { state: navigation.mission.state, seconds: steps / 120 }
-}, { state, seconds })
+async function fastForward(page, state, seconds = 150) {
+  const run = await runUntil(page, (app, wanted) => app.navigation.mission.state === wanted, { maxSeconds: seconds, arg: state })
+  return { state: await page.evaluate(() => window.__adr.navigation.mission.state), seconds: run.seconds }
+}
+
+const gripperIs = (page, wanted) => runUntil(page, (app, w) => app.robot.gripper.state === w, { maxSeconds: 3, arg: wanted })
 
 const packageState = (page, id = 'PKG-1') => page.evaluate((pid) => window.__adr.packages.registry.get(pid)?.state ?? null, id)
 
@@ -46,12 +38,12 @@ test('delivers the package: pickup, transport, release on the pad, then END', as
   await expect(page.locator('[data-bind="missionProgressOverlay"] li.is-current')).toHaveText('PICKUP')
 
   expect((await fastForward(page, 'NAVIGATING_TO_DELIVERY', 60)).state).toBe('NAVIGATING_TO_DELIVERY')
-  await page.evaluate(() => { const { sim } = window.__adr; for (let i = 0; i < 360; i++) sim.step() })
+  await advance(page, 3) // 360 steps
   await expect(page.locator('[data-bind="pkgState"]')).toHaveText('CARRIED')
   await expect(page.locator('[data-bind="carrying"]')).toHaveText('CARRYING PKG-1')
   await expect(page.locator('[data-bind="pkgGripperState"]')).toHaveText('HOLDING')
   await expect(page.locator('[data-bind="payload"]')).toHaveText('0.10')
-  await page.waitForTimeout(400)
+  await waitFrames(page, 2)
   await page.screenshot({ path: 'test-results/phase5-carrying.png' })
 
   expect((await fastForward(page, 'COMPLETED', 120)).state).toBe('COMPLETED')
@@ -61,7 +53,7 @@ test('delivers the package: pickup, transport, release on the pad, then END', as
   await expect(page.locator('[data-bind="missionStatus"]')).toHaveText('COMPLETE')
   await expect(page.locator('.log')).toContainText('Delivery confirmed: PKG-1 released inside the DELIVERY zone')
   await page.evaluate(() => window.__adr.view.setCameraMode('top'))
-  await page.waitForTimeout(400)
+  await waitFrames(page, 2)
   await page.screenshot({ path: 'test-results/phase5-delivered.png' })
   expect(errors).toEqual([])
 })
@@ -69,13 +61,16 @@ test('delivers the package: pickup, transport, release on the pad, then END', as
 test('manual jaw tests work when idle and are refused during an emergency stop', async ({ page }) => {
   await ready(page)
   await page.getByRole('button', { name: 'Close jaws' }).click()
-  await expect(page.locator('[data-bind="pkgGripperState"]')).toHaveText('CLOSED', { timeout: 3000 })
+  expect((await gripperIs(page, 'CLOSED')).met).toBe(true)
+  await expect(page.locator('[data-bind="pkgGripperState"]')).toHaveText('CLOSED')
   await page.getByRole('button', { name: 'Open jaws' }).click()
-  await expect(page.locator('[data-bind="pkgGripperState"]')).toHaveText('OPEN', { timeout: 3000 })
+  expect((await gripperIs(page, 'OPEN')).met).toBe(true)
+  await expect(page.locator('[data-bind="pkgGripperState"]')).toHaveText('OPEN')
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Close jaws' }).click()
   await expect(page.locator('[data-bind="pkgLastEvent"]')).toContainText('EMERGENCY_STOP latched')
-  await page.waitForTimeout(500)
+  await advance(page, 0.5)
+  expect(await page.evaluate(() => window.__adr.robot.gripper.state)).toBe('OPEN')
   await expect(page.locator('[data-bind="pkgGripperState"]')).toHaveText('OPEN')
 })
 
@@ -83,14 +78,15 @@ test('an emergency stop while carrying keeps the grip and does not resume after 
   await ready(page)
   await page.getByRole('button', { name: 'Start delivery' }).click()
   await fastForward(page, 'NAVIGATING_TO_DELIVERY', 60)
-  await page.evaluate(() => { const { sim } = window.__adr; for (let i = 0; i < 240; i++) sim.step() })
+  await advance(page, 2) // 240 steps
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-bind="deliveryState"]')).toHaveText('ABORTED')
   await expect(page.locator('[data-bind="pkgState"]')).toHaveText('CARRIED')
   await expect(page.locator('[data-bind="pkgGripperState"]')).toHaveText('HOLDING')
   page.once('dialog', (dialog) => dialog.accept())
   await page.getByRole('button', { name: 'Reset E-stop…' }).click()
-  await page.waitForTimeout(1500)
+  await expect(page.locator('[data-bind="estopLatch"]')).toHaveText('released')
+  await advance(page, 1.5)
   await expect(page.locator('[data-bind="deliveryState"]')).toHaveText('ABORTED')
   expect(await page.evaluate(() => window.__adr.robot.isMoving)).toBe(false)
   expect(await packageState(page)).toBe('CARRIED')
