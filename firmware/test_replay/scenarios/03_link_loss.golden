@@ -1,0 +1,42 @@
+0 lcd 0 |STATE ?         |WAIT LINK       | w=32
+100 lcd 0 |STATE ?         |WAIT LINK       | w=0
+110 lcd 0 |STATE ?         |WAIT LINK       | w=0
+150 lcd 1 |L  400  R  600  |DIST  80cm      | w=19
+160 lcd 1 |L  400  R  600  |DIST  80cm      | w=0
+1050 lcd 1 |L  400  R  600  |DIST  80cm      | w=0
+1100 lcd 1 |L  400  R  600  |DIST  80cm      | w=0
+1101 lcd 1 |L  400  R  600  |DIST  80cm      | w=0
+1300 lcd 1 |L ----  R ----  |DATA STALE      | w=16
+2499 lcd 1 |L ----  R ----  |DATA STALE      | w=0
+2500 lcd 1 |L ----  R ----  |DATA STALE      | w=0
+2700 lcd 1 |L ----  R ----  |NO LINK 1.7s    | w=12
+2710 lcd 1 |L ----  R ----  |NO LINK 1.7s    | w=0
+2750 lcd 2 |MSN ?           |NO LINK 1.7s    | w=11
+2760 lcd 2 |MSN ?           |NO LINK 1.7s    | w=0
+2800 lcd 2 |MSN ?           |NO LINK 1.7s    | w=0
+2810 lcd 2 |MSN ?           |NO LINK 1.7s    | w=0
+2850 lcd 3 |EVENT  OLD  2.7s|JUNCTION        | w=24
+2860 lcd 3 |EVENT  OLD  2.7s|JUNCTION        | w=0
+2900 lcd 3 |EVENT  OLD  2.7s|JUNCTION        | w=0
+2910 lcd 3 |EVENT  OLD  2.7s|JUNCTION        | w=0
+2950 lcd 4 |LNK LOST RX1.9s |ER  0 OV  0     | w=24
+2960 lcd 4 |LNK LOST RX1.9s |ER  0 OV  0     | w=0
+3000 lcd 4 |LNK LOST RX1.9s |ER  0 OV  0     | w=0
+3010 lcd 4 |LNK LOST RX1.9s |ER  0 OV  0     | w=0
+3050 lcd 0 |STATE ?         |NO LINK 2.0s    | w=24
+3060 lcd 0 |STATE ?         |NO LINK 2.0s    | w=0
+3100 lcd 0 |STATE ?         |NO LINK 2.0s    | w=0
+10999 lcd 0 |STATE ?         |NO LINK 9.9s    | w=2
+11199 lcd 0 |STATE ?         |NO LINK 10s     | w=4
+1000998 lcd 0 |STATE ?         |NO LINK 999s    | w=4
+1001200 lcd 0 |STATE ?         |NO LINK >999s   | w=3
+1001300 stat link=2 known=0 state=1 live=0 valid=5 errors=0 overflows=0 losses=1 last=0 reached=1
+1001400 lcd 0 |STATE ?         |LINK OK         | w=11
+1001400 stat link=1 known=0 state=1 live=0 valid=6 errors=0 overflows=0 losses=1 last=0 reached=1
+1001600 lcd 0 |TO PICKUP       |LINK OK         | w=9
+1001610 lcd 0 |TO PICKUP       |LINK OK         | w=0
+1001650 lcd 1 |L ----  R ----  |DATA STALE      | w=22
+1001660 lcd 1 |L ----  R ----  |DATA STALE      | w=0
+1001700 lcd 1 |L ----  R ----  |DATA STALE      | w=0
+1001900 lcd 1 |L  401  R  601  |DIST  79cm      | w=16
+1001900 stat link=1 known=1 state=1 live=1 valid=8 errors=0 overflows=0 losses=1 last=0 reached=1

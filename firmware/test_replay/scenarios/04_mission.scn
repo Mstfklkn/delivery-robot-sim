@@ -1,0 +1,60 @@
+# Mission progress tokens through a complete delivery, a failure, an abort and edge cases.
+0 update 0
+10 update 1
+50 update 1
+60 update 0
+100 update 0
+110 update 1
+150 update 1
+160 update 0
+200 update 0
+200 rx S:IDLE\n
+200 update 0
+400 rx S:NAVIGATING_TO_PICKUP\n
+400 update 0
+600 rx S:PICKUP_IN_PROGRESS\n
+600 update 0
+800 rx S:PACKAGE_SECURED\n
+800 update 0
+1000 rx S:NAVIGATING_TO_DELIVERY\n
+1000 update 0
+1200 rx S:DELIVERY_IN_PROGRESS\n
+1200 update 0
+1400 rx S:DELIVERY_CONFIRMED\n
+1400 update 0
+1600 rx S:NAVIGATING_TO_END\n
+1600 update 0
+1800 rx S:COMPLETED\n
+1800 update 0
+2000 stat
+# a new mission after COMPLETED restarts the progress; it fails while carrying
+2200 rx S:NAVIGATING_TO_PICKUP\nS:PICKUP_IN_PROGRESS\nS:PACKAGE_SECURED\nS:NAVIGATING_TO_DELIVERY\n
+2200 update 0
+2400 rx S:FAILED\n
+2400 update 0
+2400 stat
+2600 rx S:IDLE\n
+2600 update 0
+# aborted during pickup
+2800 rx S:NAVIGATING_TO_PICKUP\nS:ABORTED\n
+2800 update 0
+# TLM_OVERFLOW from Arduino 1 makes the state unknown until the next S:
+3000 rx S:NAVIGATING_TO_DELIVERY\nE:TLM_OVERFLOW\n
+3000 update 0
+3000 stat
+3200 rx S:NAVIGATING_TO_DELIVERY\n
+3200 update 0
+# a rejected line also makes it unknown
+3400 rx S:DELIVERY_IN_PROGRES\n
+3400 update 0
+3600 rx S:DELIVERY_IN_PROGRESS\n
+3600 update 0
+# link lost, then a reconnect straight into FAILED: no stale "where it stopped" marker
+5200 update 0
+5400 rx S:FAILED\n
+5400 update 0
+5400 stat
+# FAILED with a known previous state keeps the marker; ABORTED from RETURNING
+5600 rx S:IDLE\nS:NAVIGATING_TO_PICKUP\nS:PICKUP_IN_PROGRESS\nS:PACKAGE_SECURED\nS:NAVIGATING_TO_DELIVERY\nS:DELIVERY_IN_PROGRESS\nS:DELIVERY_CONFIRMED\nS:NAVIGATING_TO_END\nS:ABORTED\n
+5600 update 0
+5600 stat

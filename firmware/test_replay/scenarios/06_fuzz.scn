@@ -1,0 +1,37 @@
+# Thousands of random valid frames mixed with noise; the receiver never locks up and the
+# counters, state and LCD match the firmware byte for byte.
+0 frames 1 200
+100 update 0
+100 stat
+200 noise 7 400
+300 update 0
+300 stat
+400 frames 99 300
+400 noise 12345 50
+500 frames 2024 100
+600 update 0
+600 stat
+700 overflow
+700 frames 3 50
+800 update 0
+800 update 1
+840 update 1
+850 update 0
+900 noise 31337 2000
+900 rx \n
+1000 frames 424242 500
+1100 update 0
+1100 stat
+1110 update 1
+1150 update 1
+1160 update 0
+1200 update 0
+1210 update 1
+1250 update 1
+1260 update 0
+1300 update 0
+1310 update 1
+1350 update 1
+1360 update 0
+1400 update 0
+1400 stat

@@ -1,0 +1,81 @@
+# Every rejection code, the error counters and the Diagnostics screen.
+0 rx S:IDLE\n
+10 stat
+20 rx S:\n
+30 stat
+40 rx S:idle\n
+50 stat
+60 rx X:1\n
+70 stat
+80 rx Q\n
+90 stat
+100 rx S:FOO\n
+110 stat
+120 rx E:OBSTACLES\n
+130 stat
+140 rx D:1024,0,0\n
+150 stat
+160 rx D:0,0,-3\n
+170 stat
+180 rx D:0,0,501\n
+190 stat
+200 rx D:1,2\n
+210 stat
+220 rx D:1,2,3,4\n
+230 stat
+240 rx D:000001,2,3\n
+250 stat
+260 rx D:-0,2,3\n
+270 stat
+280 rx D:1,,3\n
+290 stat
+300 rx S:NAVIGATING_TO_DELIVERY_AND_BEYOND_X\n
+310 stat
+320 rx S:ID\x01LE\n
+330 stat
+340 rx S:ID\xffLE\n
+350 stat
+352 rx S:ID\x7fLE\n
+354 stat
+356 rx S:ID\x7eLE\n
+358 stat
+360 rx HH\n
+370 stat
+380 rx H \n
+390 stat
+400 rx D\n
+410 stat
+420 rx :S\n
+430 stat
+# empty lines and CR are not errors; CRLF frames are valid
+440 rx \n\n\r\nS:IDLE\r\nH\r\n
+450 stat
+# an over-long line without a newline is discarded up to the next newline
+460 rx SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS
+470 rx SSSSSSSS\nS:COMPLETED\n
+480 stat
+# an overflow drops the half-assembled line and makes the state unknown
+490 rx S:FAI
+500 overflow
+510 rx LED\n
+520 stat
+530 rx S:FAILED\n
+540 stat
+600 update 0
+610 update 1
+650 update 1
+660 update 0
+700 update 0
+710 update 1
+750 update 1
+760 update 0
+800 update 0
+810 update 1
+850 update 1
+860 update 0
+900 update 0
+910 update 1
+950 update 1
+960 update 0
+1000 update 0
+1100 update 0

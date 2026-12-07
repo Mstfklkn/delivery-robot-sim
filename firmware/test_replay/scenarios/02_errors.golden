@@ -1,0 +1,46 @@
+10 stat link=1 known=1 state=0 live=0 valid=1 errors=0 overflows=0 losses=0 last=0 reached=0
+30 stat link=1 known=0 state=0 live=0 valid=1 errors=1 overflows=0 losses=0 last=1 reached=0
+50 stat link=1 known=0 state=0 live=0 valid=1 errors=2 overflows=0 losses=0 last=1 reached=0
+70 stat link=1 known=0 state=0 live=0 valid=1 errors=3 overflows=0 losses=0 last=2 reached=0
+90 stat link=1 known=0 state=0 live=0 valid=1 errors=4 overflows=0 losses=0 last=2 reached=0
+110 stat link=1 known=0 state=0 live=0 valid=1 errors=5 overflows=0 losses=0 last=3 reached=0
+130 stat link=1 known=0 state=0 live=0 valid=1 errors=6 overflows=0 losses=0 last=3 reached=0
+150 stat link=1 known=0 state=0 live=0 valid=1 errors=7 overflows=0 losses=0 last=4 reached=0
+170 stat link=1 known=0 state=0 live=0 valid=1 errors=8 overflows=0 losses=0 last=4 reached=0
+190 stat link=1 known=0 state=0 live=0 valid=1 errors=9 overflows=0 losses=0 last=4 reached=0
+210 stat link=1 known=0 state=0 live=0 valid=1 errors=10 overflows=0 losses=0 last=1 reached=0
+230 stat link=1 known=0 state=0 live=0 valid=1 errors=11 overflows=0 losses=0 last=1 reached=0
+250 stat link=1 known=0 state=0 live=0 valid=1 errors=12 overflows=0 losses=0 last=1 reached=0
+270 stat link=1 known=0 state=0 live=1 valid=2 errors=12 overflows=0 losses=0 last=1 reached=0
+290 stat link=1 known=0 state=0 live=1 valid=2 errors=13 overflows=0 losses=0 last=1 reached=0
+310 stat link=1 known=0 state=0 live=1 valid=2 errors=14 overflows=0 losses=0 last=5 reached=0
+330 stat link=1 known=0 state=0 live=1 valid=2 errors=15 overflows=0 losses=0 last=6 reached=0
+350 stat link=1 known=0 state=0 live=1 valid=2 errors=16 overflows=0 losses=0 last=6 reached=0
+354 stat link=1 known=0 state=0 live=1 valid=2 errors=17 overflows=0 losses=0 last=6 reached=0
+358 stat link=1 known=0 state=0 live=1 valid=2 errors=18 overflows=0 losses=0 last=1 reached=0
+370 stat link=1 known=0 state=0 live=1 valid=2 errors=19 overflows=0 losses=0 last=1 reached=0
+390 stat link=1 known=0 state=0 live=1 valid=2 errors=20 overflows=0 losses=0 last=1 reached=0
+410 stat link=1 known=0 state=0 live=1 valid=2 errors=21 overflows=0 losses=0 last=1 reached=0
+430 stat link=1 known=0 state=0 live=1 valid=2 errors=22 overflows=0 losses=0 last=2 reached=0
+450 stat link=1 known=1 state=0 live=1 valid=4 errors=22 overflows=0 losses=0 last=2 reached=0
+480 stat link=1 known=1 state=8 live=1 valid=5 errors=23 overflows=0 losses=0 last=5 reached=5
+520 stat link=1 known=0 state=8 live=1 valid=5 errors=24 overflows=1 losses=0 last=2 reached=5
+540 stat link=1 known=1 state=9 live=1 valid=6 errors=24 overflows=1 losses=0 last=2 reached=0
+600 lcd 0 |FAILED          |LINK OK         | w=32
+610 lcd 0 |FAILED          |LINK OK         | w=0
+650 lcd 1 |L    0  R    2  |DIST   3cm      | w=16
+660 lcd 1 |L    0  R    2  |DIST   3cm      | w=0
+700 lcd 1 |L    0  R    2  |DIST   3cm      | w=0
+710 lcd 1 |L    0  R    2  |DIST   3cm      | w=0
+750 lcd 2 |MSN FAILED      | P   C   D   OK | w=20
+760 lcd 2 |MSN FAILED      | P   C   D   OK | w=0
+800 lcd 2 |MSN FAILED      | P   C   D   OK | w=0
+810 lcd 2 |MSN FAILED      | P   C   D   OK | w=0
+850 lcd 3 |EVENT           |NONE YET        | w=20
+860 lcd 3 |EVENT           |NONE YET        | w=0
+900 lcd 3 |EVENT           |NONE YET        | w=0
+910 lcd 3 |EVENT           |NONE YET        | w=0
+950 lcd 4 |LNK OK   RX0.4s |ER 24 OV  1 TYPE| w=25
+960 lcd 4 |LNK OK   RX0.4s |ER 24 OV  1 TYPE| w=0
+1000 lcd 4 |LNK OK   RX0.4s |ER 24 OV  1 TYPE| w=0
+1100 lcd 4 |LNK OK   RX0.4s |ER 24 OV  1 TYPE| w=0

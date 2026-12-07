@@ -1,0 +1,34 @@
+0 lcd 0 |STATE ?         |WAIT LINK       | w=32
+10 lcd 0 |STATE ?         |WAIT LINK       | w=0
+50 lcd 1 |L ----  R ----  |WAIT LINK       | w=12
+60 lcd 1 |L ----  R ----  |WAIT LINK       | w=0
+100 lcd 1 |L ----  R ----  |WAIT LINK       | w=0
+110 lcd 1 |L ----  R ----  |WAIT LINK       | w=0
+150 lcd 2 |MSN ?           |WAIT LINK       | w=11
+160 lcd 2 |MSN ?           |WAIT LINK       | w=0
+200 lcd 2 |MSN ?           |WAIT LINK       | w=0
+200 lcd 2 |MSN ?           |WAIT LINK       | w=0
+400 lcd 2 |MSN PICKUP      |[P]  C   D   OK | w=17
+600 lcd 2 |MSN PICKUP      |[P]  C   D   OK | w=0
+800 lcd 2 |MSN CARRYING    |*P  [C]  D   OK | w=12
+1000 lcd 2 |MSN CARRYING    |*P  [C]  D   OK | w=0
+1200 lcd 2 |MSN DELIVERY    |*P  *C  [D]  OK | w=12
+1400 lcd 2 |MSN TO END      |*P  *C  *D  [OK]| w=12
+1600 lcd 2 |MSN TO END      |*P  *C  *D  [OK]| w=0
+1800 lcd 2 |MSN COMPLETED   |*P  *C  *D  *OK | w=10
+2000 stat link=1 known=1 state=8 live=0 valid=9 errors=0 overflows=0 losses=0 last=0 reached=5
+2200 lcd 2 |MSN CARRYING    |*P  [C]  D   OK | w=12
+2400 lcd 2 |MSN FAILED      |*P  !C!  D   OK | w=9
+2400 stat link=1 known=1 state=9 live=0 valid=14 errors=0 overflows=0 losses=0 last=0 reached=2
+2600 lcd 2 |MSN IDLE        |NO MISSION      | w=17
+2800 lcd 2 |MSN ABORTED     |!P!  C   D   OK | w=19
+3000 lcd 2 |MSN ?           |WAIT STATE      | w=18
+3000 stat link=1 known=0 state=4 live=0 valid=19 errors=0 overflows=0 losses=0 last=0 reached=2
+3200 lcd 2 |MSN CARRYING    |*P  [C]  D   OK | w=20
+3400 lcd 2 |MSN ?           |WAIT STATE      | w=20
+3600 lcd 2 |MSN DELIVERY    |*P  *C  [D]  OK | w=21
+5200 lcd 2 |MSN ?           |NO LINK 1.6s    | w=20
+5400 lcd 2 |MSN FAILED      | P   C   D   OK | w=18
+5400 stat link=1 known=1 state=9 live=0 valid=22 errors=1 overflows=0 losses=1 last=3 reached=0
+5600 lcd 2 |MSN ABORTED     |*P  *C  *D  !OK!| w=12
+5600 stat link=1 known=1 state=10 live=0 valid=31 errors=1 overflows=0 losses=1 last=3 reached=4

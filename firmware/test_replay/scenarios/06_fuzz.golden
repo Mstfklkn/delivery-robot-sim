@@ -1,0 +1,25 @@
+100 lcd 0 |TO DELIVERY     |LINK OK         | w=32
+100 stat link=1 known=1 state=4 live=1 valid=200 errors=0 overflows=0 losses=0 last=0 reached=4
+300 lcd 0 |STATE ?         |LINK OK         | w=10
+300 stat link=1 known=0 state=4 live=1 valid=200 errors=7 overflows=0 losses=0 last=5 reached=4
+600 lcd 0 |COMPLETED       |LINK OK         | w=9
+600 stat link=1 known=1 state=8 live=1 valid=598 errors=10 overflows=0 losses=0 last=2 reached=5
+800 lcd 0 |ABORTED         |LINK OK         | w=8
+800 lcd 0 |ABORTED         |LINK OK         | w=0
+840 lcd 1 |L  425  R  685  |DIST 278cm      | w=19
+850 lcd 1 |L  425  R  685  |DIST 278cm      | w=0
+1100 lcd 1 |L  635  R  300  |DIST 416cm      | w=8
+1100 stat link=1 known=1 state=10 live=1 valid=1148 errors=47 overflows=1 losses=0 last=5 reached=4
+1110 lcd 1 |L  635  R  300  |DIST 416cm      | w=0
+1150 lcd 2 |MSN ABORTED     |*P  *C  *D  !OK!| w=28
+1160 lcd 2 |MSN ABORTED     |*P  *C  *D  !OK!| w=0
+1200 lcd 2 |MSN ABORTED     |*P  *C  *D  !OK!| w=0
+1210 lcd 2 |MSN ABORTED     |*P  *C  *D  !OK!| w=0
+1250 lcd 3 |EVENT       0.2s|GRIP UNVERIFIED | w=31
+1260 lcd 3 |EVENT       0.2s|GRIP UNVERIFIED | w=0
+1300 lcd 3 |EVENT       0.2s|GRIP UNVERIFIED | w=0
+1310 lcd 3 |EVENT       0.2s|GRIP UNVERIFIED | w=0
+1350 lcd 4 |LNK OK   RX0.3s |ER 47 OV  1 LONG| w=27
+1360 lcd 4 |LNK OK   RX0.3s |ER 47 OV  1 LONG| w=0
+1400 lcd 4 |LNK OK   RX0.3s |ER 47 OV  1 LONG| w=0
+1400 stat link=1 known=1 state=10 live=1 valid=1148 errors=47 overflows=1 losses=0 last=5 reached=4
