@@ -363,7 +363,8 @@ TEST(telemetry_repeats_the_current_state_for_a_receiver_that_joins_late) {
   Telemetry t(cfg);
   StringSink sink;
   t.sendState(MS_NAVIGATING_TO_PICKUP);  // a change: sent at once, restarts the repeat timer
-  for (uint32_t ms = 20; ms <= cfg.stateRefreshMs - 20; ms += 20) t.refreshState(ms, MS_NAVIGATING_TO_PICKUP);
+  const uint32_t period = cfg.stateRefreshMs;
+  for (uint32_t ms = 20; ms + 20 <= period; ms += 20) t.refreshState(ms, MS_NAVIGATING_TO_PICKUP);
   while (t.pending() > 0) t.pump(sink, 8);
   CHECK(sink.out == "S:NAVIGATING_TO_PICKUP\n");  // no repeat before the period
   t.refreshState(cfg.stateRefreshMs, MS_NAVIGATING_TO_PICKUP);
