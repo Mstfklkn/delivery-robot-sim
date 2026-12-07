@@ -1,15 +1,10 @@
 import { test, expect } from '@playwright/test'
+import { watchErrors, openApp, freeze, advance, runUntil, holdKey, waitFrames } from './support/sim.js'
 
-function watchErrors(page) {
-  const errors = []
-  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()) })
-  page.on('pageerror', (err) => errors.push(err.message))
-  return errors
-}
-
+/** Opens the app once the first LDR sample exists, then hands the simulation clock to the test. */
 async function ready(page) {
-  await page.goto('/')
-  await page.waitForFunction(() => window.__adr && window.__adr.sim.stepCount > 10 && window.__adr.line.latest)
+  await openApp(page, { condition: (app) => app.sim.stepCount > 10 && Boolean(app.line.latest) })
+  await freeze(page)
 }
 
 /** Distance from the LDR midpoint to the nearest tape centreline, computed in the page. */
@@ -24,6 +19,9 @@ test('renders the track and shows live LDR readings from the real geometry', asy
   const errors = watchErrors(page)
   await ready(page)
   await expect(page.locator('[data-bind="ldrThreshold"]')).toHaveText('500')
+  // The dashboard refreshes from the live page: wait until it shows the current sample
+  const expected = await page.evaluate(() => window.__adr.line.latest.left.raw)
+  await expect(page.locator('[data-bind="leftLdr"]')).toHaveText(String(expected))
   // At the start station the sensors straddle the line: both WHITE but in view
   const left = Number(await page.locator('[data-bind="leftLdr"]').textContent())
   const right = Number(await page.locator('[data-bind="rightLdr"]').textContent())
@@ -33,22 +31,22 @@ test('renders the track and shows live LDR readings from the real geometry', asy
   await expect(page.locator('[data-bind="leftLdrState"]')).toHaveText('WHITE')
   await expect(page.locator('[data-bind="lineStatus"]')).toHaveText('DETECTED')
   // Cross-check the dashboard against the sensor model evaluated on the same track
-  const expected = await page.evaluate(() => window.__adr.line.latest.left.raw)
   expect(left).toBe(expected)
   await page.screenshot({ path: 'test-results/phase2-start.png' })
   expect(errors).toEqual([])
 })
 
-test('follows the line autonomously in real time and keeps the sensors on it', async ({ page }) => {
+test('follows the line autonomously for 6 s of simulated time and keeps the sensors on it', async ({ page }) => {
   const errors = watchErrors(page)
   await ready(page)
   const start = await page.evaluate(() => ({ ...window.__adr.robot.pose }))
   await page.getByRole('button', { name: 'Start line following' }).click()
   await expect(page.locator('[data-bind="mode"]')).toHaveText('AUTONOMOUS')
+  expect((await runUntil(page, (app) => app.line.follower.status === 'FOLLOWING', { maxSeconds: 0.5 })).met).toBe(true)
   await expect(page.locator('[data-bind="followerStatus"]')).toHaveText('FOLLOWING')
   let worst = 0
   for (let i = 0; i < 12; i++) {
-    await page.waitForTimeout(500)
+    await advance(page, 0.5)
     worst = Math.max(worst, await sensorError(page))
   }
   const now = await page.evaluate(() => ({ ...window.__adr.robot.pose }))
@@ -63,9 +61,7 @@ test('manual keys cannot fight AUTONOMOUS; Space stops and returns to MANUAL', a
   await ready(page)
   await page.keyboard.press('KeyL')
   await expect(page.locator('[data-bind="mode"]')).toHaveText('AUTONOMOUS')
-  await page.keyboard.down('KeyA')
-  await page.waitForTimeout(300)
-  await page.keyboard.up('KeyA')
+  await holdKey(page, 'KeyA', 0.3)
   await expect(page.locator('.log')).toContainText('Manual drive ignored')
   expect(await page.evaluate(() => window.__adr.arbiter.mode)).toBe('AUTONOMOUS')
 
@@ -104,19 +100,12 @@ test('completes the route to the delivery marker (fast-forwarded in the browser)
   await ready(page)
   await page.getByRole('button', { name: 'Start line following' }).click()
   // Run the real browser simulation faster than real time
-  const result = await page.evaluate(() => {
-    const { sim, line } = window.__adr
-    sim.pause()
-    let steps = 0
-    while (line.follower.status !== 'AT_MARKER' && steps < 120 * 90) { sim.step(); steps++ }
-    sim.resume()
-    return { status: line.follower.status, markers: line.markerEvents, seconds: steps / 120 }
-  })
-  expect(result.status).toBe('AT_MARKER')
-  expect(result.markers).toBe(1)
+  const run = await runUntil(page, (app) => app.line.follower.status === 'AT_MARKER', { maxSeconds: 90 })
+  expect(run.met).toBe(true)
+  expect(await page.evaluate(() => window.__adr.line.markerEvents)).toBe(1)
   await expect(page.locator('[data-bind="markerStatus"]')).toContainText('DETECTED')
   await expect(page.locator('.log')).toContainText('Delivery marker detected')
-  await page.waitForTimeout(300)
+  await waitFrames(page, 2) // let the paused render loop draw the final pose
   await page.screenshot({ path: 'test-results/phase2-marker.png' })
   expect(errors).toEqual([])
 })

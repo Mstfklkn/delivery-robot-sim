@@ -1,27 +1,20 @@
 import { test, expect } from '@playwright/test'
-
-function watchErrors(page) {
-  const errors = []
-  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()) })
-  page.on('pageerror', (err) => errors.push(err.message))
-  return errors
-}
+import { watchErrors, openApp, freeze, advance, runUntil, waitFrames } from './support/sim.js'
 
 async function ready(page, scene = 'network') {
-  await page.goto(`/?scene=${scene}`)
-  await page.waitForFunction(() => window.__adr && window.__adr.safety.state === 'CLEAR')
+  await openApp(page, { path: `/?scene=${scene}`, condition: (app) => app.safety.state === 'CLEAR' })
+  await freeze(page) // only the test advances the simulation from here on
 }
 
 /** Runs the real browser simulation faster than real time until `status` (or the limit). */
-const fastForward = (page, until, seconds = 150) => page.evaluate(({ until, seconds }) => {
-  const { sim, navigation } = window.__adr
-  sim.pause()
-  let steps = 0
-  const done = () => (until === 'COMPLETE' ? navigation.mission.status === 'COMPLETE' : navigation.controller.status === until)
-  while (!done() && steps < seconds * 120) { sim.step(); steps++ }
-  sim.resume()
-  return { nav: navigation.controller.status, mission: navigation.mission.status, seconds: steps / 120 }
-}, { until, seconds })
+async function fastForward(page, until, seconds = 150) {
+  const done = until === 'COMPLETE'
+    ? (app) => app.navigation.mission.status === 'COMPLETE'
+    : (app, status) => app.navigation.controller.status === status
+  const run = await runUntil(page, done, { maxSeconds: seconds, arg: until })
+  const [nav, mission] = await page.evaluate(() => [window.__adr.navigation.controller.status, window.__adr.navigation.mission.status])
+  return { nav, mission, seconds: run.seconds }
+}
 
 /**
  * Deterministic start: pauses the simulation at the next step count divisible by 36. 36 physics
@@ -39,12 +32,6 @@ const alignToSchedule = (page) => page.evaluate((period) => {
   while (sim.stepCount % period !== 0) sim.step()
   return sim.stepCount
 }, SCHEDULE_PERIOD_STEPS)
-
-/** Advances the paused simulation by exactly `steps` fixed steps. */
-const stepFor = (page, steps) => page.evaluate((n) => {
-  const { sim } = window.__adr
-  for (let i = 0; i < n; i++) sim.step()
-}, steps)
 
 test('loads the warehouse network with navigation graph, destinations and route overlay', async ({ page }) => {
   const errors = watchErrors(page)
@@ -69,9 +56,9 @@ test('navigates to a selected destination through junction decisions', async ({ 
   await expect(page.locator('[data-bind="navRoute"]')).toContainText('START →')
   await expect(page.locator('[data-bind="navRoute"]')).toContainText('→ DELIVERY')
   await expect(page.locator('[data-bind="navDecision"]')).not.toHaveText('—')
-  await stepFor(page, 180) // 1.5 s of simulated driving
+  await advance(page, 1.5) // 180 steps of simulated driving
   expect(await page.evaluate(() => window.__adr.robot.isMoving)).toBe(true)
-  await page.waitForTimeout(300) // let the paused render loop draw the new pose
+  await waitFrames(page, 2) // let the paused render loop draw the new pose
   await page.screenshot({ path: 'test-results/phase4-navigating.png' })
 
   const result = await fastForward(page, 'ARRIVED')
@@ -92,7 +79,7 @@ test('runs the START → PICKUP → DELIVERY → END mission', async ({ page }) 
   expect(result.mission).toBe('COMPLETE')
   await expect(page.locator('[data-bind="missionStatus"]')).toHaveText('COMPLETE')
   await page.evaluate(() => window.__adr.view.setCameraMode('top'))
-  await page.waitForTimeout(400)
+  await waitFrames(page, 2)
   await page.screenshot({ path: 'test-results/phase4-mission-complete.png' })
   expect(errors).toEqual([])
 })
@@ -117,12 +104,12 @@ test('re-routes around a blocked aisle and shows the recalculation', async ({ pa
 test('emergency stop halts navigation and aborts the mission', async ({ page }) => {
   await ready(page)
   await page.getByRole('button', { name: 'Start mission' }).click()
-  await page.waitForFunction(() => window.__adr.robot.isMoving)
+  expect((await runUntil(page, (app) => app.robot.isMoving, { maxSeconds: 5 })).met).toBe(true)
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-bind="navStatus"]')).toHaveText('IDLE')
   await expect(page.locator('[data-bind="missionStatus"]')).toHaveText('ABORTED')
   await page.getByRole('button', { name: 'Navigate' }).click()
-  await page.waitForTimeout(300)
+  await advance(page, 0.3)
   expect(await page.evaluate(() => window.__adr.navigation.controller.status)).toBe('IDLE') // refused while latched
 })
 
