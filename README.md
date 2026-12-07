@@ -4,6 +4,10 @@ Interactive 3D simulation of a differential-drive delivery robot (Three.js + Vit
 mirror an Arduino/Tinkercad robot: two LDR line sensors, an HC-SR04 ultrasonic sensor, an
 L293D-driven pair of TT gear motors and an SG90 servo gripper.
 
+**Demo video (86 s, simulation only):** [`docs/media/phase7-demo.mp4`](docs/media/phase7-demo.mp4).
+It shows a full pickup → delivery → END mission in the warehouse network, with the Phase 7
+Arduino 2 LCD panel.
+
 ```bash
 npm install
 npm run dev          # http://localhost:5173

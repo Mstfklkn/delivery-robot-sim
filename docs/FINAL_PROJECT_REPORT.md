@@ -76,6 +76,10 @@ Simüle edilen donanım, Tinkercad devresine karşılık gelir:
 
 ## 3. Three.js simülasyonu
 
+**Demo videosu:** [`docs/media/phase7-demo.mp4`](media/phase7-demo.mp4) (86 s). Depo ağında
+tam bir görevi gösterir: alma, taşıma, teslim ve END. Arduino 2 · LCD paneli de görünür.
+Videodaki her şey simülasyondur; donanım veya Tinkercad kaydı değildir.
+
 * **Ortam:**
   * depo zemini ve beyaz mat üzerinde siyah bant çizgi;
   * iki sahne: düz **çizgi rotası** ve **depo ağı** (`?scene=network`);
