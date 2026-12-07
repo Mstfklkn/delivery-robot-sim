@@ -76,7 +76,7 @@ Simüle edilen donanım, Tinkercad devresine karşılık gelir:
 
 ## 3. Three.js simülasyonu
 
-**Demo videosu:** [`docs/media/phase7-demo.mp4`](media/phase7-demo.mp4) (86 s). Depo ağında
+**Demo videosu:** [`demo.mp4`](../demo.mp4) (86 s, ana klasörde). Depo ağında
 tam bir görevi gösterir: alma, taşıma, teslim ve END. Arduino 2 · LCD paneli de görünür.
 Videodaki her şey simülasyondur; donanım veya Tinkercad kaydı değildir.
 
@@ -372,7 +372,7 @@ ATmega328P (Arduino Uno), avr-gcc 7.3.0 (arduino:avr 1.8.8), depo derlemesi (`-O
 * Tutma modeli deterministik ve düzlemseldir: kaldırma ekseni, devrilme ve sekme yoktur.
 * HC-SR04 bir ışın yelpazesiyle modellenir: yansıma, açı kayıpları ve parazit yoktur.
 * İş hücresi sınır kilidi yoktur: elle sürülen robot matın dışına çıkabilir.
-* Diğer ayrıntılar `README.md` → *Known limitations* bölümündedir.
+* Diğer ayrıntılar [`README.en.md`](../README.en.md#known-limitations) → *Known limitations* bölümündedir.
 
 **Firmware**
 * Enkoder olmadığından rota, yapılandırılmış bir karar kuyruğudur.
