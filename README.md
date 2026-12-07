@@ -21,6 +21,12 @@ npm run validate           # everything above that CI runs: tests, bundle check,
 
 ## Status
 
+> **Final status: the project is closed after Phase 7.** All seven phases are complete **in
+> software**: tests, firmware host tests, golden replay, E2E, and Uno compilation all pass.
+> **Neither firmware has been run in Tinkercad or on physical hardware.** That is the remaining
+> validation, listed in the final report.
+> **Final project report (Turkish): [`docs/FINAL_PROJECT_REPORT.md`](docs/FINAL_PROJECT_REPORT.md).**
+
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Vite/Three.js, warehouse, robot model, differential drive, keyboard | **done** |
@@ -29,9 +35,9 @@ npm run validate           # everything above that CI runs: tests, bundle check,
 | 4 | Graph navigation: junction decisions, route planning, re-routing, dead ends, missions | **done** |
 | 5 | Packages, gripper contact model, pickup / transport / delivery, delivery mission state machine | **done** |
 | 6 | Arduino 1 firmware: line following, route junction decisions, HC-SR04 safety, gripper, mission FSM, telemetry, EEPROM LDR calibration | **software done**: 110 host tests, compiled for the ATmega328P (74 % flash, 48 % static SRAM). **Not yet run in Tinkercad or on hardware.** |
-| 7 | Arduino 2 LCD telemetry display: protocol parser, link monitor, five 16×2 screens, screen button; Arduino 1 `S:` repeat | **software done**: 39 host tests incl. the Arduino 1 → 2 link end to end, compiled for the ATmega328P (37 % flash, 39 % static SRAM). **Not yet run in Tinkercad or on hardware.** |
-| — | Simulator dashboard & telemetry | partial (status, safety, navigation, packages, line following, LDRs, motors, gripper, parameters, log) |
-| — | Browser ↔ hardware bridge (`S:` `E:` `D:` `H` protocol into the simulator) | planned (interface only: `ArduinoControlSource`) |
+| 7 | Arduino 2 LCD telemetry display: protocol parser, link monitor, five 16×2 screens, screen button; Arduino 1 `S:` repeat; the A1 → A2 telemetry chain inside the browser simulation (LCD panel) | **software done**: 39 host tests incl. the Arduino 1 → 2 link end to end, golden replay of firmware vs browser port (7 scenarios), compiled for the ATmega328P (37 % flash, 39 % static SRAM). **Not run in Tinkercad or on hardware.** |
+| — | Simulator dashboard & telemetry | done (status, safety, navigation, packages, line following, LDRs, motors, gripper, parameters, log, Arduino 2 LCD) |
+| — | Browser ↔ real hardware bridge (serial port into the simulator) | not in scope (interface only: `ArduinoControlSource`) |
 
 ## Controls
 
