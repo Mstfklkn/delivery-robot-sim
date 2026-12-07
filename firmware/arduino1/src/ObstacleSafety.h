@@ -1,8 +1,10 @@
 // ADR-1 Arduino 1 firmware — HC-SR04 readings and the obstacle safety layer.
 //
-// The sketch measures one echo per ultrasonicPeriodMs with BOUNDED waits (see arduino1.ino):
-// ECHO must rise within echoRiseTimeoutUs of the trigger, and the pulse is timed for at most
-// the configured range. That timing is classified here:
+// One echo is measured per ultrasonicPeriodMs by EchoReading::measure() with BOUNDED waits
+// (no pulseIn): ECHO must be low before the trigger, must rise within echoRiseTimeoutUs, and
+// the pulse is timed for at most the configured range — worst case ≈ 3 ms + 11.8 ms. The pin
+// and clock access is injected (the sketch passes digitalRead/micros, tests a simulated
+// sensor), and all time arithmetic is micros()-wrap-safe. The timing is classified as:
 //   VALID        an echo inside the range (distance in mm)
 //   NO_ECHO      the sensor answered but nothing reflected within range — the path is clear
 //   NO_RESPONSE  ECHO never rose: missing / disconnected / dead sensor  → counts as a FAULT
@@ -62,6 +64,41 @@ struct EchoReading {
 
   /** Echo pulse width (µs) that corresponds to `mm`. */
   static uint32_t widthForMm(uint32_t mm) { return mm * 2000UL / 343UL; }
+
+  /**
+   * One bounded HC-SR04 measurement. `Io` provides bool echoHigh(), uint32_t nowUs() and
+   * void trigger() (the 10 µs TRIG pulse).
+   */
+  template <class Io>
+  static EchoReading measure(Io &io, const RobotConfig &cfg) {
+    if (io.echoHigh()) {  // a previous pulse is still running (or ECHO is stuck high): unusable
+      EchoReading r;
+      r.status = ECHO_INVALID;
+      r.distanceMm = 0;
+      return r;
+    }
+    io.trigger();
+    uint32_t t0 = io.nowUs();
+    bool rose = false;
+    while ((uint32_t)(io.nowUs() - t0) < cfg.echoRiseTimeoutUs) {
+      if (io.echoHigh()) {
+        rose = true;
+        break;
+      }
+    }
+    if (!rose) return classify(false, false, 0, cfg);
+    uint32_t start = io.nowUs();
+    uint32_t maxWidth = widthForMm(cfg.maxRangeMm) + 100;
+    uint32_t width = 0;
+    bool ended = false;
+    while ((width = (uint32_t)(io.nowUs() - start)) < maxWidth) {
+      if (!io.echoHigh()) {
+        ended = true;
+        break;
+      }
+    }
+    return classify(true, ended, width, cfg);
+  }
 };
 
 class ObstacleSafety {

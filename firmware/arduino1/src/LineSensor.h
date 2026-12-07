@@ -12,17 +12,30 @@
 // Diagnostics expose raw, filtered and darkness values. Calibration capture records the
 // minimum and maximum of the filtered readings while the operator sweeps the sensors over
 // tape and floor.
+//
+// calibrated() is true only for a PLAUSIBLE calibration from a real source: a capture, a
+// record loaded from EEPROM, or values the operator declared measured in Config.h
+// (ldrCalibrationMeasured). The simulator placeholder values in Config.h never count.
+// Plausible = every value inside the 10-bit ADC range, white–black ≥ minCalibrationSpan, and
+// white on the side whiteReadsHigh says (catches swapped values and a rewired divider).
 #ifndef ADR_LINE_SENSOR_H
 #define ADR_LINE_SENSOR_H
 
 #include "Config.h"
+
+enum CalibrationSource { CAL_PLACEHOLDER = 0, CAL_CONFIG, CAL_STORED, CAL_CAPTURED };
 
 class LineSensor {
  public:
   static const uint8_t LEFT = 0;
   static const uint8_t RIGHT = 1;
 
-  explicit LineSensor(RobotConfig &cfg) : cfg_(cfg), primed_(false), capturing_(false) {
+  explicit LineSensor(RobotConfig &cfg) : cfg_(cfg), primed_(false), capturing_(false), source_(CAL_PLACEHOLDER) {
+    // The Config.h values, restored when a captured / stored calibration is forgotten
+    configWhite_[LEFT] = cfg.whiteLeft;
+    configWhite_[RIGHT] = cfg.whiteRight;
+    configBlack_[LEFT] = cfg.blackLeft;
+    configBlack_[RIGHT] = cfg.blackRight;
     for (uint8_t i = 0; i < 2; ++i) {
       raw_[i] = 0;
       filtered_[i] = 0;
@@ -66,10 +79,40 @@ class LineSensor {
   int16_t filtered(uint8_t i) const { return Fw::roundI(filtered_[i]); }
   bool primed() const { return primed_; }
 
-  /** Calibration is usable: white and black far enough apart on both sensors. */
-  bool calibrated() const {
-    return Fw::absI(cfg_.whiteLeft - cfg_.blackLeft) >= cfg_.minCalibrationSpan
-        && Fw::absI(cfg_.whiteRight - cfg_.blackRight) >= cfg_.minCalibrationSpan;
+  /** One sensor's white/black pair is usable (range, contrast, orientation). */
+  static bool plausible(int16_t white, int16_t black, bool whiteReadsHigh, int16_t minSpan) {
+    if (white < 0 || white > 1023 || black < 0 || black > 1023) return false;
+    if ((whiteReadsHigh ? white - black : black - white) < minSpan) return false;
+    return true;
+  }
+
+  bool calibrationPlausible() const {
+    return plausible(cfg_.whiteLeft, cfg_.blackLeft, cfg_.whiteReadsHigh, cfg_.minCalibrationSpan)
+        && plausible(cfg_.whiteRight, cfg_.blackRight, cfg_.whiteReadsHigh, cfg_.minCalibrationSpan);
+  }
+
+  /** Where the active calibration came from (placeholder = nothing measured yet). */
+  uint8_t calibrationSource() const {
+    if (source_ == CAL_PLACEHOLDER && cfg_.ldrCalibrationMeasured) return CAL_CONFIG;
+    return source_;
+  }
+
+  /** Usable for a mission: plausible AND measured (never the placeholder defaults). */
+  bool calibrated() const { return calibrationPlausible() && calibrationSource() != CAL_PLACEHOLDER; }
+
+  /** Marks the current values as coming from a validated EEPROM record. */
+  void markStored() { source_ = CAL_STORED; }
+
+  /**
+   * Forgets a captured / stored calibration: back to the Config.h values (what the next boot
+   * without an EEPROM record uses). They count only if declared measured.
+   */
+  void clearCalibration() {
+    cfg_.whiteLeft = configWhite_[LEFT];
+    cfg_.whiteRight = configWhite_[RIGHT];
+    cfg_.blackLeft = configBlack_[LEFT];
+    cfg_.blackRight = configBlack_[RIGHT];
+    source_ = CAL_PLACEHOLDER;
   }
 
   void startCapture() {
@@ -94,6 +137,7 @@ class LineSensor {
     cfg_.blackLeft = cfg_.whiteReadsHigh ? lo[0] : hi[0];
     cfg_.whiteRight = cfg_.whiteReadsHigh ? hi[1] : lo[1];
     cfg_.blackRight = cfg_.whiteReadsHigh ? lo[1] : hi[1];
+    source_ = CAL_CAPTURED;
     return true;
   }
 
@@ -106,6 +150,9 @@ class LineSensor {
   bool black_[2];
   bool primed_;
   bool capturing_;
+  uint8_t source_;
+  int16_t configWhite_[2];
+  int16_t configBlack_[2];
   int16_t capMin_[2];
   int16_t capMax_[2];
 };

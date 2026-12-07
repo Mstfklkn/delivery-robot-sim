@@ -8,7 +8,9 @@
 //
 // Speed changes are rate-limited (accel / decel). A direction change ramps to zero, holds
 // reverseDwellMs, then ramps up the other way — the H-bridge never switches directions at
-// speed. stopNow() zeroes the output immediately (safety stops, E-stop).
+// speed. stopNow() zeroes the output immediately (safety stops, E-stop); the motor then
+// coasts, so a command in the OTHER direction after it also waits reverseDwellMs at zero
+// (the channel remembers the last direction it drove). Same-direction restarts are not delayed.
 #ifndef ADR_MOTOR_CONTROLLER_H
 #define ADR_MOTOR_CONTROLLER_H
 
@@ -21,13 +23,13 @@ struct DriverOutput {
 
 class MotorChannel {
  public:
-  MotorChannel() : current_(0), target_(0), dwellMs_(0) {}
+  MotorChannel() : current_(0), target_(0), zeroMs_(0xFFFF), lastDir_(0) {}
 
   void setTarget(int16_t pwm) { target_ = pwm; }
   void stopNow() {
+    if (current_ != 0) zeroMs_ = 0;  // just stopped: the motor is still turning
     current_ = 0;
     target_ = 0;
-    dwellMs_ = 0;
   }
 
   void update(uint16_t dtMs, const RobotConfig &cfg) {
@@ -35,16 +37,19 @@ class MotorChannel {
     // Direction change: brake to zero first, then wait, then accelerate the other way
     bool reversing = current_ != 0 && target_ != 0 && ((current_ > 0) != (target_ > 0));
     int16_t goal = reversing ? 0 : target_;
-    if (current_ == 0 && dwellMs_ > 0) {
-      dwellMs_ = dtMs >= dwellMs_ ? 0 : (uint16_t)(dwellMs_ - dtMs);
-      return;
+    if (current_ == 0) {
+      int8_t dir = goal > 0 ? 1 : (goal < 0 ? -1 : 0);
+      bool mustWait = dir != 0 && lastDir_ != 0 && dir != lastDir_ && zeroMs_ < cfg.reverseDwellMs;
+      zeroMs_ = (uint16_t)Fw::clampI((int32_t)zeroMs_ + dtMs, 0, 0xFFFF);
+      if (mustWait) return;
     }
     bool speedingUp = Fw::absI(goal) > Fw::absI(current_);
     float rate = (float)(speedingUp ? cfg.accelPwmPerSec : cfg.decelPwmPerSec) * dtMs / 1000.0f;
     float diff = (float)goal - cur;
     cur = Fw::absF(diff) <= rate ? (float)goal : cur + (diff > 0 ? rate : -rate);
     int16_t next = Fw::roundI(cur);
-    if (next == 0 && current_ != 0 && reversing) dwellMs_ = cfg.reverseDwellMs;
+    if (next != 0) lastDir_ = next > 0 ? 1 : -1;
+    else if (current_ != 0) zeroMs_ = 0;
     current_ = next;
   }
 
@@ -54,7 +59,8 @@ class MotorChannel {
  private:
   int16_t current_;
   int16_t target_;
-  uint16_t dwellMs_;
+  uint16_t zeroMs_;  // time at zero output since the last movement
+  int8_t lastDir_;   // direction of the last movement (+1 / −1, 0 = never moved)
 };
 
 class MotorController {

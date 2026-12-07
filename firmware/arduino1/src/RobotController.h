@@ -28,6 +28,7 @@
 #include "MissionManager.h"
 #include "Telemetry.h"
 #include "StatusIndicator.h"
+#include "CalibrationStore.h"
 
 struct RobotInputs {
   int16_t ldrLeft;
@@ -65,6 +66,7 @@ class RobotController {
     mission_.takeChanged();
     if (!estop_.available()) telemetry_.sendEvent(EV_ESTOP_UNAVAILABLE);
     if (!routeValid_) telemetry_.sendEvent(EV_ROUTE_INVALID);
+    if (!line_.calibrated()) telemetry_.sendEvent(EV_SENSOR_UNCALIBRATED);
   }
 
   /**
@@ -110,6 +112,49 @@ class RobotController {
   /** Operator commands from outside the control step (USB serial): run on the next tick. */
   void commandStart() { pendingStart_ = true; }
   void commandStop() { pendingStop_ = true; }
+
+  // ---------------------------------------------------------------------- LDR calibration
+  // Operator procedure over USB serial (the sketch persists the record in EEPROM). Every
+  // step is refused while a mission is active, and a start is refused while capturing.
+
+  /** Applies a stored record (call before begin()). @return a CalibrationLoad code */
+  uint8_t loadCalibration(const uint8_t *record) {
+    uint8_t r = CalibrationStore::decode(record, cfg_);
+    if (r == CAL_LOAD_OK) line_.markStored();
+    return r;
+  }
+
+  /** @return false if a mission is active */
+  bool startCalibration() {
+    if (mission_.active()) return false;
+    line_.startCapture();
+    return true;
+  }
+
+  /**
+   * Ends the capture. @return true with `record` filled (for EEPROM) if it was usable;
+   * false: calibration unchanged.
+   */
+  bool finishCalibration(uint8_t *record) {
+    if (mission_.active() || !line_.capturing()) return false;
+    bool ok = line_.finishCapture() && line_.calibrationPlausible();
+    if (!ok) {
+      telemetry_.sendEvent(EV_CALIBRATION_FAILED);
+      return false;
+    }
+    CalibrationStore::encode(cfg_, record);
+    telemetry_.sendEvent(EV_CALIBRATED);
+    return true;
+  }
+
+  /** Drops the captured/stored calibration. @return true with an erased `record` for EEPROM */
+  bool forgetCalibration(uint8_t *record) {
+    if (mission_.active()) return false;
+    line_.clearCalibration();
+    CalibrationStore::erase(record);
+    if (!line_.calibrated()) telemetry_.sendEvent(EV_SENSOR_UNCALIBRATED);
+    return true;
+  }
 
   // ---------------------------------------------------------------------- read-only access
   uint8_t missionState() const { return mission_.state(); }
@@ -210,6 +255,7 @@ class RobotController {
     if (estop_.latched() || (estop_.available() && !estop_.circuitClosed())) return EV_ESTOP;
     if (obstacle_.state() == SAFE_SENSOR_FAULT || obstacle_.state() == SAFE_INITIALIZING) return EV_SENSOR_FAULT;
     if (obstacle_.state() == SAFE_OBSTACLE_STOP) return EV_OBSTACLE;
+    if (line_.capturing()) return EV_CALIBRATING;
     if (!line_.calibrated()) return EV_SENSOR_UNCALIBRATED;
     if (gripper_.frozen()) return EV_GRIPPER_LOCKED;
     if (!mission_.canStart()) return EV_START_REFUSED;

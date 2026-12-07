@@ -4,6 +4,7 @@
 #include <vector>
 #include "TestFramework.h"
 #include "../arduino1/src/RobotController.h"
+#include "../arduino1/src/CalibrationStore.h"
 
 namespace {
 
@@ -85,10 +86,13 @@ struct Rig {
   uint32_t obstacleMm = 0;  // 0 = nothing in range
   bool trackOn = true;
   int16_t ldrL = EDGE, ldrR = EDGE;
+  uint8_t pumpBytes = 64;  // telemetry bytes written per 20 ms step
   std::vector<uint8_t> states;
   uint32_t lastEchoMs = 0;
 
-  explicit Rig(const RouteTable &r = RouteTable()) : route(r), robot(cfg, route) {}
+  // The rig models a robot whose LDR values were measured (see the calibration tests below
+  // for a robot that still runs on the placeholder defaults)
+  explicit Rig(const RouteTable &r = RouteTable()) : route(r), robot(cfg, route) { cfg.ldrCalibrationMeasured = true; }
 
   void boot() {
     robot.begin(now);
@@ -113,7 +117,7 @@ struct Rig {
                               : EchoReading::classify(true, false, 30000, cfg);
       }
       robot.tick(now, in);
-      robot.telemetry().pump(link, 64);
+      robot.telemetry().pump(link, pumpBytes);
       if (states.empty() || states.back() != robot.missionState()) states.push_back(robot.missionState());
     }
   }
@@ -631,4 +635,161 @@ TEST(route_errors_block_every_start) {
   CHECK(!rig.robot.routeValid());
   CHECK(rig.sent("E:ROUTE_INVALID"));
   CHECK_EQ(rig.robot.missionState(), MS_IDLE);
+}
+
+// ------------------------------------------------------------------------------- controller: LDR calibration
+
+namespace {
+/** Sweeps the LDRs over floor and tape while a calibration capture runs. */
+void sweep(Rig &rig) {
+  rig.trackOn = false;
+  for (int i = 0; i < 3; ++i) {
+    rig.ldrL = rig.ldrR = 880;
+    rig.step(200);
+    rig.ldrL = rig.ldrR = 120;
+    rig.step(200);
+  }
+  rig.ldrL = rig.ldrR = EDGE;
+  rig.step(200);
+  rig.trackOn = true;
+}
+}  // namespace
+
+TEST(controller_refuses_to_start_on_placeholder_calibration) {
+  Rig rig;
+  rig.cfg.ldrCalibrationMeasured = false;  // Config.h as shipped: simulator starting values
+  startMission(rig);
+  CHECK(rig.sent("E:SENSOR_UNCALIBRATED"));
+  CHECK_EQ(rig.robot.missionState(), MS_IDLE);
+  CHECK(!rig.driving());
+}
+
+TEST(controller_calibration_capture_enables_start_and_yields_a_record) {
+  Rig rig;
+  rig.cfg.ldrCalibrationMeasured = false;
+  rig.boot();
+  rig.step(400);
+  CHECK(rig.robot.startCalibration());
+  rig.press();  // a start during the capture is refused
+  CHECK_EQ(rig.robot.missionState(), MS_IDLE);
+  CHECK(rig.sent("E:CALIBRATING"));
+  sweep(rig);
+  uint8_t rec[CalibrationStore::SIZE];
+  CHECK(rig.robot.finishCalibration(rec));
+  rig.step(40);  // the event goes out with the next telemetry pump
+  CHECK(rig.sent("E:CALIBRATED"));
+  RobotConfig loaded;
+  CHECK_EQ(CalibrationStore::decode(rec, loaded), CAL_LOAD_OK);
+  CHECK(loaded.whiteLeft > 800 && loaded.blackLeft < 200);
+  rig.press();
+  CHECK_EQ(rig.robot.missionState(), MS_NAVIGATING_TO_PICKUP);
+}
+
+TEST(controller_failed_calibration_capture_changes_nothing) {
+  Rig rig;
+  rig.cfg.ldrCalibrationMeasured = false;
+  rig.boot();
+  rig.step(400);
+  CHECK(rig.robot.startCalibration());
+  rig.step(400);  // sensors never moved: no contrast
+  uint8_t rec[CalibrationStore::SIZE];
+  CHECK(!rig.robot.finishCalibration(rec));
+  rig.step(40);
+  CHECK(rig.sent("E:CALIBRATION_FAILED"));
+  CHECK(!rig.robot.line().calibrated());
+  rig.press();
+  CHECK_EQ(rig.robot.missionState(), MS_IDLE);
+}
+
+TEST(controller_never_calibrates_during_a_mission) {
+  Rig rig;
+  startMission(rig);
+  CHECK_EQ(rig.robot.missionState(), MS_NAVIGATING_TO_PICKUP);
+  CHECK(!rig.robot.startCalibration());
+  CHECK(!rig.robot.line().capturing());
+  uint8_t rec[CalibrationStore::SIZE];
+  CHECK(!rig.robot.finishCalibration(rec));
+  CHECK(!rig.robot.forgetCalibration(rec));
+  CHECK(rig.robot.line().calibrated());
+}
+
+TEST(controller_loads_a_stored_calibration_at_boot) {
+  RobotConfig measured;
+  measured.whiteLeft = measured.whiteRight = 880;
+  measured.blackLeft = measured.blackRight = 120;
+  uint8_t rec[CalibrationStore::SIZE];
+  CalibrationStore::encode(measured, rec);
+  Rig rig;
+  rig.cfg.ldrCalibrationMeasured = false;
+  CHECK_EQ(rig.robot.loadCalibration(rec), CAL_LOAD_OK);
+  startMission(rig);
+  CHECK(!rig.sent("E:SENSOR_UNCALIBRATED"));
+  CHECK_EQ(rig.cfg.whiteLeft, 880);
+  CHECK_EQ(rig.robot.missionState(), MS_NAVIGATING_TO_PICKUP);
+}
+
+TEST(controller_ignores_a_corrupt_stored_calibration) {
+  uint8_t rec[CalibrationStore::SIZE];
+  RobotConfig measured;
+  CalibrationStore::encode(measured, rec);
+  rec[6] ^= 0x40;
+  Rig rig;
+  rig.cfg.ldrCalibrationMeasured = false;
+  CHECK_EQ(rig.robot.loadCalibration(rec), CAL_LOAD_CORRUPT);
+  startMission(rig);
+  CHECK(rig.sent("E:SENSOR_UNCALIBRATED"));
+  CHECK_EQ(rig.robot.missionState(), MS_IDLE);
+}
+
+TEST(controller_forgetting_the_calibration_blocks_the_next_start) {
+  RobotConfig measured;
+  uint8_t rec[CalibrationStore::SIZE];
+  CalibrationStore::encode(measured, rec);
+  Rig rig;
+  rig.cfg.ldrCalibrationMeasured = false;
+  CHECK_EQ(rig.robot.loadCalibration(rec), CAL_LOAD_OK);
+  rig.boot();
+  rig.step(400);
+  CHECK(rig.robot.forgetCalibration(rec));
+  RobotConfig fresh;
+  CHECK_EQ(CalibrationStore::decode(rec, fresh), CAL_LOAD_EMPTY);
+  rig.press();
+  CHECK_EQ(rig.robot.missionState(), MS_IDLE);
+  CHECK(rig.sent("E:SENSOR_UNCALIBRATED"));
+}
+
+// ------------------------------------------------------------------------------- E-stop and link budget
+
+TEST(estop_open_at_power_up_latches_before_anything_can_move) {
+  Rig rig;
+  rig.cfg.estopInstalled = true;
+  rig.estopClosed = false;  // pressed, or a broken wire, at power-up
+  startMission(rig);
+  CHECK(rig.robot.estopLatched());
+  CHECK(rig.sent("E:ESTOP"));
+  CHECK(rig.sent("E:START_REFUSED"));
+  CHECK_EQ(rig.robot.missionState(), MS_IDLE);
+  CHECK(!rig.driving());
+  rig.estopClosed = true;
+  rig.step(200);
+  rig.press();  // closing the circuit is not enough: the latch needs the 3 s reset
+  CHECK_EQ(rig.robot.missionState(), MS_IDLE);
+  rig.press(3300);
+  CHECK(!rig.robot.estopLatched());
+  rig.press();
+  CHECK_EQ(rig.robot.missionState(), MS_NAVIGATING_TO_PICKUP);
+}
+
+TEST(telemetry_fits_the_link_with_two_bytes_per_control_period) {
+  // Pessimistic: the loop pumps only 2 bytes once per 20 ms control period (100 B/s; the
+  // real loop runs many times per period). A complete mission must not lose a single frame.
+  Rig rig;
+  rig.pumpBytes = 2;
+  startMission(rig);
+  CHECK(rig.stepUntil(MS_COMPLETED, 60000));
+  rig.step(2000);
+  CHECK_EQ(rig.robot.telemetry().droppedPeriodic(), 0);
+  CHECK(!rig.sent("E:TLM_OVERFLOW"));
+  CHECK(rig.sent("S:COMPLETED"));
+  CHECK(rig.robot.telemetry().pending() < 40);  // the queue drains, it does not creep up
 }

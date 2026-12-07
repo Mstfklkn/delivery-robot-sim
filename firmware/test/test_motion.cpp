@@ -97,6 +97,84 @@ TEST(motor_direction_change_passes_through_zero_with_a_pause) {
   CHECK_EQ(m.leftPwm(), -150);
 }
 
+TEST(motor_reversal_after_an_immediate_stop_still_waits_at_zero) {
+  // A safety stop zeroes the output at once, but the motor is still coasting: a following
+  // command in the OTHER direction must wait reverseDwellMs at zero like a ramped reversal.
+  RobotConfig cfg;
+  MotorController m(cfg);
+  m.setTarget(Fw::cmd(200, 200));
+  runMotor(m, 1000);
+  m.stopNow();
+  m.setTarget(Fw::cmd(-150, -150));
+  int zeroMs = 0;
+  for (int t = 0; t < 1000 && m.leftPwm() >= 0; t += 20) {
+    m.update(20);
+    if (m.leftPwm() == 0) zeroMs += 20;
+  }
+  CHECK(zeroMs >= (int)cfg.reverseDwellMs);
+  CHECK(m.leftPwm() < 0);
+  CHECK(m.rightPwm() < 0);
+}
+
+TEST(motor_restart_in_the_same_direction_after_a_stop_is_not_delayed) {
+  RobotConfig cfg;
+  MotorController m(cfg);
+  m.setTarget(Fw::cmd(200, 200));
+  runMotor(m, 1000);
+  m.stopNow();
+  m.setTarget(Fw::cmd(200, 200));
+  m.update(20);
+  CHECK(m.leftPwm() > 0);
+}
+
+namespace {
+/** Drives forward, then pivots; returns the ms the reversing wheel spends at zero output. */
+int pivotZeroMs(int16_t left, int16_t right, bool leftReverses, bool &otherKeptDriving) {
+  RobotConfig cfg;
+  MotorController m(cfg);
+  m.setTarget(Fw::cmd(150, 150));
+  runMotor(m, 1000);
+  m.setTarget(Fw::cmd(left, right));
+  int zeroMs = 0;
+  otherKeptDriving = true;
+  for (int t = 0; t < 1000; t += 20) {
+    m.update(20);
+    int16_t rev = leftReverses ? m.leftPwm() : m.rightPwm();
+    int16_t other = leftReverses ? m.rightPwm() : m.leftPwm();
+    if (rev == 0) zeroMs += 20;
+    if (other <= 0) otherKeptDriving = false;
+  }
+  CHECK_EQ(m.leftPwm(), left);
+  CHECK_EQ(m.rightPwm(), right);
+  return zeroMs;
+}
+}  // namespace
+
+TEST(motor_reversal_dwell_applies_per_wheel_during_a_pivot) {
+  // Forward → pivot: only the reversing wheel waits at zero; the other one keeps driving
+  RobotConfig cfg;
+  bool otherDriving = false;
+  CHECK(pivotZeroMs(-110, 110, true, otherDriving) >= (int)cfg.reverseDwellMs);  // pivot left
+  CHECK(otherDriving);
+  CHECK(pivotZeroMs(110, -110, false, otherDriving) >= (int)cfg.reverseDwellMs);  // pivot right
+  CHECK(otherDriving);
+}
+
+TEST(motor_reversal_after_a_long_safety_block_is_not_delayed_again) {
+  // A safety block calls stopNow() every control period: that time at zero counts as dwell
+  RobotConfig cfg;
+  MotorController m(cfg);
+  m.setTarget(Fw::cmd(200, 200));
+  runMotor(m, 1000);
+  for (int i = 0; i < 25; ++i) {
+    m.stopNow();
+    m.update(20);
+  }
+  m.setTarget(Fw::cmd(-150, -150));
+  m.update(20);
+  CHECK(m.leftPwm() < 0);
+}
+
 TEST(motor_stop_now_is_immediate) {
   RobotConfig cfg;
   MotorController m(cfg);
@@ -122,7 +200,8 @@ TEST(line_sensor_darkness_and_black_hysteresis) {
   feed(s, mid, mid, 20);
   CHECK(!s.black(0));
   CHECK(s.black(1));
-  CHECK(s.calibrated());
+  CHECK(s.calibrationPlausible());
+  CHECK(!s.calibrated());  // Phase 6 fix: the simulator placeholder values never count as calibrated
 }
 
 TEST(line_sensor_works_with_an_inverted_divider) {

@@ -42,6 +42,100 @@ TEST(echo_classification_distinguishes_clear_path_from_a_dead_sensor) {
   CHECK_EQ(at(2500, cfg).status, ECHO_NONE);                                         // beyond the configured range
 }
 
+/**
+ * Simulated HC-SR04 for the bounded measurement loop: every pin read or clock read costs
+ * 4 µs (like digitalRead on a 16 MHz Uno). ECHO rises riseAtUs after the trigger and falls
+ * after widthUs; NEVER = does not happen.
+ */
+namespace {
+struct FakeEcho {
+  static const uint32_t NEVER = 0xFFFFFFFFUL;
+  uint32_t t;
+  uint32_t triggerAt = NEVER;
+  uint32_t riseAtUs = 450;
+  uint32_t widthUs = NEVER;
+  bool highBeforeTrigger = false;
+  uint32_t reads = 0;
+  explicit FakeEcho(uint32_t start = 1000) : t(start) {}
+  uint32_t nowUs() {
+    ++reads;
+    t += 4;
+    return t;
+  }
+  void trigger() {
+    t += 12;
+    triggerAt = t;
+  }
+  bool echoHigh() {
+    ++reads;
+    t += 4;
+    if (triggerAt == NEVER) return highBeforeTrigger;
+    uint32_t since = t - triggerAt;
+    if (riseAtUs == NEVER || since < riseAtUs) return false;
+    return widthUs == NEVER || since - riseAtUs < widthUs;
+  }
+  uint32_t elapsedSinceTrigger() const { return t - triggerAt; }
+};
+
+}  // namespace
+
+namespace {
+// Worst case the measurement may take: rise timeout + the range window + slack for the reads
+uint32_t echoBudgetUs(const RobotConfig &cfg) {
+  return cfg.echoRiseTimeoutUs + EchoReading::widthForMm(cfg.maxRangeMm) + 100 + 200;
+}
+}  // namespace
+
+TEST(echo_measurement_times_a_valid_echo) {
+  RobotConfig cfg;
+  FakeEcho io;
+  io.widthUs = EchoReading::widthForMm(500);
+  EchoReading r = EchoReading::measure(io, cfg);
+  CHECK_EQ(r.status, ECHO_VALID);
+  CHECK_NEAR(r.distanceMm, 500, 3);
+}
+
+TEST(echo_measurement_is_bounded_when_the_sensor_is_missing) {
+  RobotConfig cfg;
+  FakeEcho io;
+  io.riseAtUs = FakeEcho::NEVER;  // ECHO wire disconnected: never rises
+  EchoReading r = EchoReading::measure(io, cfg);
+  CHECK_EQ(r.status, ECHO_NO_RESPONSE);
+  CHECK(io.elapsedSinceTrigger() <= cfg.echoRiseTimeoutUs + 50);
+}
+
+TEST(echo_measurement_is_bounded_when_nothing_reflects) {
+  RobotConfig cfg;
+  FakeEcho io;
+  io.widthUs = 38000;  // HC-SR04 "no echo" pulse, far longer than the range window
+  EchoReading r = EchoReading::measure(io, cfg);
+  CHECK_EQ(r.status, ECHO_NONE);
+  CHECK(io.elapsedSinceTrigger() <= echoBudgetUs(cfg));
+}
+
+TEST(echo_measurement_is_bounded_when_echo_is_stuck_high) {
+  RobotConfig cfg;
+  FakeEcho io;
+  io.highBeforeTrigger = true;  // a previous pulse is still running, or ECHO shorted to 5 V
+  io.riseAtUs = 0;
+  EchoReading r = EchoReading::measure(io, cfg);
+  CHECK_EQ(r.status, ECHO_INVALID);  // counted toward SENSOR_FAULT, never "clear"
+  CHECK(io.reads < 5);
+}
+
+TEST(echo_measurement_survives_the_micros_wraparound) {
+  RobotConfig cfg;
+  FakeEcho io(0xFFFFFFFFUL - 2000);  // micros() wraps (every ≈ 71.6 min) during the pulse
+  io.widthUs = EchoReading::widthForMm(800);
+  EchoReading r = EchoReading::measure(io, cfg);
+  CHECK_EQ(r.status, ECHO_VALID);
+  CHECK_NEAR(r.distanceMm, 800, 3);
+  FakeEcho dead(0xFFFFFFFFUL - 1000);
+  dead.riseAtUs = FakeEcho::NEVER;
+  CHECK_EQ(EchoReading::measure(dead, cfg).status, ECHO_NO_RESPONSE);
+  CHECK(dead.elapsedSinceTrigger() <= cfg.echoRiseTimeoutUs + 50);
+}
+
 TEST(safety_starts_blocked_and_confirms_a_clear_path) {
   RobotConfig cfg;
   ObstacleSafety o(cfg);

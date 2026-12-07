@@ -4,9 +4,20 @@ How the capabilities of the 3D simulator can be implemented on the **existing tw
 Tinkercad project** — and where Tinkercad or the hardware cannot match the simulator.
 
 > **Status (Phase 6):** the Arduino 1 firmware now exists — see
-> [`ARDUINO1_FIRMWARE.md`](ARDUINO1_FIRMWARE.md). It has been host-tested and compiled for the
-> ATmega328P but not yet run in Tinkercad. The pin table below was corrected in Phase 6: the
-> link to Arduino 2 uses **SoftwareSerial on A2/A3**, not D0/D1, so only A4/A5 are free.
+> [`ARDUINO1_FIRMWARE.md`](ARDUINO1_FIRMWARE.md).
+> * **Done:** items 1–3 and 5–6 of § 11 and the Arduino 1 side of item 4. That covers line
+>   following, the obstacle gate, the E-stop latch (software only, no input is wired), the
+>   mission FSM, servo pickup / delivery and the junction decision queue. Added on top:
+>   EEPROM-persisted LDR calibration.
+> * **Evidence:** 105 host tests, and an ATmega328P compile with avr-gcc and arduino-cli
+>   (23.6 KB flash, 975 B static SRAM).
+> * **Not done:** it has not yet been run in Tinkercad or on hardware, and the Arduino 2 LCD
+>   layout of item 4 is Phase 7.
+> * **Pin table correction (Phase 6):** the link to Arduino 2 uses **SoftwareSerial on
+>   A2/A3**, not D0/D1, so only A4/A5 are free.
+> * **Calibration:** the threshold approach below was replaced by a per-sensor white/black
+>   calibration with hysteresis. Track geometry requirements are in
+>   [`ARDUINO1_FIRMWARE.md` § 4.4](ARDUINO1_FIRMWARE.md#44-track-geometry-requirements).
 >
 > **Original status (Phase 4): plan only.** Nothing in this document was implemented in
 > Tinkercad, and the Tinkercad code was not modified during Phase 4. The 3D simulator's navigation does **not**

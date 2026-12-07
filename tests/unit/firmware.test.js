@@ -26,8 +26,36 @@ describe('Tinkercad bundle', () => {
     const bundle = bundleArduino1()
     expect(bundle).not.toMatch(/#include\s+"/)
     const libs = [...bundle.matchAll(/#include\s+<([^>]+)>/g)].map((m) => m[1])
-    expect(new Set(libs)).toEqual(new Set(['Servo.h', 'SoftwareSerial.h', 'stdint.h', 'string.h', 'avr/pgmspace.h']))
+    expect(new Set(libs)).toEqual(new Set(['Servo.h', 'SoftwareSerial.h', 'EEPROM.h', 'stdint.h', 'string.h', 'avr/pgmspace.h']))
     expect(bundle.match(/^void (setup|loop)\(\)/gm)).toEqual(['void setup()', 'void loop()'])
+  })
+
+  it('contains every firmware module exactly once', () => {
+    // (Dependency order is checked by the compilers: npm run firmware:compile builds this file)
+    const modules = [...bundleArduino1().matchAll(/^\/\/ ===== (.+) =====$/gm)].map((m) => m[1])
+    const headers = readdirSync(join(FW, 'src')).map((f) => `src/${f}`)
+    expect([...modules].sort()).toEqual(['arduino1.ino', ...headers].sort())
+  })
+
+  it('defines every type once and no free functions besides setup() and loop()', () => {
+    const c = code(bundleArduino1())
+    const types = [...c.matchAll(/^(?:class|struct|enum)\s+(\w+)\s*(?::[^{;]*)?\{/gm)].map((m) => m[1])
+    expect(types.length).toBeGreaterThan(20)
+    expect(types.filter((t, i) => types.indexOf(t) !== i)).toEqual([])
+    // The Arduino builder generates prototypes for free functions at the top of the sketch,
+    // before the types they use: keep everything else inside structs / classes
+    const freeFunctions = [...c.matchAll(/^[A-Za-z_][\w:<>,\s*&]*?\b(\w+)\s*\([^;{]*\)\s*(?:const\s*)?\{/gm)]
+      .map((m) => m[1]).filter((n) => !['if', 'for', 'while', 'switch'].includes(n))
+    expect(freeFunctions).toEqual(['setup', 'loop'])
+  })
+
+  it('uses only C++ features the Arduino AVR toolchain supports', () => {
+    const c = code(bundleArduino1())
+    expect(c).not.toMatch(/\b(throw|try|catch|typeid|dynamic_cast)\b/) // -fno-exceptions, no RTTI
+    expect(c).not.toMatch(/\bstd::/) // no C++ standard library on AVR
+    expect(c).not.toMatch(/#include\s+<(vector|string|map|functional|memory|iostream|cmath)>/)
+    expect(c).not.toMatch(/\b(auto|decltype|constexpr|nullptr)\b|\[\[/) // keep to plain C++11 for older Tinkercad compilers
+    expect(c).not.toMatch(/\b(double|long double)\b/) // double is float on AVR anyway: be explicit
   })
 })
 
@@ -42,6 +70,39 @@ describe('firmware rules', () => {
       expect(c, name).not.toMatch(/\bdelay\s*\(/) // only delayMicroseconds for the 10 µs trigger pulse
       expect(c, name).not.toMatch(/\bpulseIn\s*\(/) // unbounded by default: the sketch times the echo itself
     }
+  })
+
+  it('bounds every loop in the sketch and the echo measurement', () => {
+    // The sketch's only loops walk the free RAM, bounded by the stack pointer or the end of RAM
+    const ino = code(sources[0][1])
+    expect(ino).not.toMatch(/\bdo\s*\{/)
+    const fors = [...ino.matchAll(/for\s*\(([^;]*);([^;]*);/g)].map((m) => m[2].trim())
+    expect(fors.length).toBeGreaterThan(0)
+    for (const cond of fors) expect(cond, cond).toMatch(/^i < (sizeof\(\w+\)|CalibrationStore::SIZE)$/) // fixed-size arrays
+    const loops = [...ino.matchAll(/while\s*\((.*)\)/g)].map((m) => m[1])
+    expect(loops).toEqual(['p < limit', 'p + n < (const uint8_t *)RAMEND && p[n] == STACK_CANARY'])
+    expect(ino).toMatch(/uint8_t \*limit = \(uint8_t \*\)\(SP - 32\);/)
+    // At most one USB command per loop pass: serial input can never starve the control loop
+    expect(ino).toMatch(/if \(Serial\.available\(\) > 0\) Hal::handleCommand\(Serial\.read\(\)\);/)
+    const echo = code(readFileSync(join(FW, 'src', 'ObstacleSafety.h'), 'utf8'))
+    const echoLoops = [...echo.matchAll(/while\s*\((.*)\)\s*\{/g)].map((m) => m[1])
+    expect(echoLoops).toHaveLength(2)
+    for (const cond of echoLoops) expect(cond).toMatch(/io\.nowUs\(\) - (t0|start)\)\)? < (cfg\.echoRiseTimeoutUs|maxWidth)/)
+  })
+
+  it('has a single motor path: only applyMotion sets motor targets, behind the safety block', () => {
+    const rc = code(readFileSync(join(FW, 'src', 'RobotController.h'), 'utf8'))
+    expect(rc.match(/motors_\.setTarget\(/g)).toHaveLength(1)
+    const apply = rc.slice(rc.indexOf('void applyMotion('), rc.indexOf('}', rc.indexOf('void applyMotion(')))
+    expect(apply).toMatch(/if \(block_ != BLOCK_NONE\) motors_\.stopNow\(\);\s*else motors_\.setTarget\(request\);/)
+    // Priority order of the safety layers: E-stop, obstacle, sensor fault, mission state
+    const block = rc.slice(rc.indexOf('uint8_t blockReason()'), rc.indexOf('void applyMotion('))
+    const order = ['BLOCK_ESTOP', 'BLOCK_OBSTACLE', 'BLOCK_SENSOR', 'BLOCK_MISSION'].map((b) => block.indexOf(b))
+    expect(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1]))).toBe(true)
+  })
+
+  it('ships the LDR placeholders as uncalibrated', () => {
+    expect(config).toMatch(/bool ldrCalibrationMeasured = false;/)
   })
 
   it('drives the motors only through the controller output and never PWMs the Timer1 pins', () => {

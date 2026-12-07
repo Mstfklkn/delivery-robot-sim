@@ -1,0 +1,43 @@
+# Full validation from a clean machine: simulator + firmware tests, Tinkercad bundle check,
+# ATmega328P compile with the pinned Arduino toolchain, production build and browser E2E.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Unit + integration tests (Vitest) and firmware host tests (C++)
+        run: npm test
+      - name: Tinkercad bundle is up to date
+        run: npm run firmware:check
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install the pinned AVR toolchain (arduino:avr + Servo)
+        run: npm run firmware:setup
+      - name: Compile for the Arduino Uno (ATmega328P)
+        run: npm run firmware:compile
+      - name: Production build
+        run: npm run build
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Browser E2E tests
+        run: npm run test:e2e

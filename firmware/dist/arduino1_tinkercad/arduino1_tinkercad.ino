@@ -10,16 +10,19 @@
 // Hardware glue only: pins, Servo, SoftwareSerial and the HC-SR04 timing. All decisions are
 // made by RobotController (src/), which is hardware-independent and unit-tested on the host.
 //
-// Libraries: Servo, SoftwareSerial (both standard; both available in Tinkercad).
+// Libraries: Servo, SoftwareSerial, EEPROM (all standard; all available in Tinkercad).
 // Tinkercad: paste firmware/dist/arduino1_tinkercad/arduino1_tinkercad.ino (generated from
 // this sketch and src/ by `npm run firmware:bundle`) — Tinkercad accepts only one file.
 //
 // Safety at power-up: motor pins are driven LOW before anything else, the gripper holds its
 // closed position, and nothing moves until the start button is pressed (and released first).
 // USB Serial (115200 baud) — diagnostics and commands, never needed for normal operation:
-//   s start · x stop · d diagnostics on/off · c start LDR calibration capture · C finish it
+//   s start · x stop · d diagnostics on/off · ? help
+//   c start LDR calibration capture · C finish it and save it to EEPROM · F forget it
+// The LDR calibration is loaded from EEPROM at boot; without one the robot refuses to start.
 #include <Servo.h>
 #include <SoftwareSerial.h>
+#include <EEPROM.h>
 // ===== src/RobotController.h =====
 // ADR-1 Arduino 1 firmware — top-level controller.
 //
@@ -54,7 +57,9 @@
 //
 // Speed changes are rate-limited (accel / decel). A direction change ramps to zero, holds
 // reverseDwellMs, then ramps up the other way — the H-bridge never switches directions at
-// speed. stopNow() zeroes the output immediately (safety stops, E-stop).
+// speed. stopNow() zeroes the output immediately (safety stops, E-stop); the motor then
+// coasts, so a command in the OTHER direction after it also waits reverseDwellMs at zero
+// (the channel remembers the last direction it drove). Same-direction restarts are not delayed.
 #ifndef ADR_MOTOR_CONTROLLER_H
 #define ADR_MOTOR_CONTROLLER_H
 
@@ -198,6 +203,9 @@ enum EventCode {
   EV_TLM_OVERFLOW,
   EV_ROUTE_INVALID,
   EV_SENSOR_UNCALIBRATED,
+  EV_CALIBRATING,
+  EV_CALIBRATED,
+  EV_CALIBRATION_FAILED,
   EV_COUNT
 };
 
@@ -206,7 +214,8 @@ static const char EVENT_NAMES[] ADR_PROGMEM =
     "OBSTACLE\0CLEAR\0SENSOR_FAULT\0SENSOR_OK\0LINE_LOST\0LINE_FOUND\0LINE_FAILED\0JUNCTION\0MARKER\0"
     "LINE_END\0JUNCTION_MISSED\0ROUTE_MISMATCH\0TURN_FAILED\0GRIP_UNVERIFIED\0GRIP_VERIFIED\0GRIP_EMPTY\0"
     "PICKUP_FAILED\0RELEASE_UNVERIFIED\0RELEASE_VERIFIED\0RELEASE_FAILED\0HANDLING_TIMEOUT\0LEG_TIMEOUT\0"
-    "MISSION_TIMEOUT\0GRIPPER_LOCKED\0TLM_OVERFLOW\0ROUTE_INVALID\0SENSOR_UNCALIBRATED";
+    "MISSION_TIMEOUT\0GRIPPER_LOCKED\0TLM_OVERFLOW\0ROUTE_INVALID\0SENSOR_UNCALIBRATED\0"
+    "CALIBRATING\0CALIBRATED\0CALIBRATION_FAILED";
 
 /** Small fixed-size queue of events produced during one control tick (no allocation). */
 struct EventQueue {
@@ -279,9 +288,15 @@ struct RobotConfig {
 
   // --- line sensors (LDR dividers on A0/A1) ---------------------------------------------------
   bool whiteReadsHigh = true;         // divider orientation: white floor gives the higher reading [CAL]
-  int16_t whiteLeft = 920, whiteRight = 920;  // calibrated white / black ADC readings [CAL]
+  // White / black ADC readings. The values below are the SIMULATOR's, i.e. placeholders: a
+  // start is refused until the robot is calibrated — by a capture (USB serial `c` … `C`, saved
+  // to EEPROM and reloaded at every boot), or by entering MEASURED values here and setting
+  // ldrCalibrationMeasured = true. See docs/ARDUINO1_FIRMWARE.md § 7.
+  int16_t whiteLeft = 920, whiteRight = 920;  // [CAL]
   int16_t blackLeft = 90, blackRight = 90;
-  int16_t minCalibrationSpan = 100;   // white–black difference below this = uncalibrated
+  bool ldrCalibrationMeasured = false;  // true ONLY after replacing the four values above with measurements
+  int16_t minCalibrationSpan = 100;   // white–black difference below this = not a usable calibration
+  uint16_t calibrationEepromAddr = 0; // EEPROM address of the 13-byte calibration record
   float filterAlpha = 0.6f;           // EMA weight of a new sample (1 = no filtering)
   float blackOn = 0.55f;              // darkness (0 white … 1 black) to call a sensor black
   float blackOff = 0.45f;             // … and to call it white again (hysteresis)
@@ -354,13 +369,13 @@ struct DriverOutput {
 
 class MotorChannel {
  public:
-  MotorChannel() : current_(0), target_(0), dwellMs_(0) {}
+  MotorChannel() : current_(0), target_(0), zeroMs_(0xFFFF), lastDir_(0) {}
 
   void setTarget(int16_t pwm) { target_ = pwm; }
   void stopNow() {
+    if (current_ != 0) zeroMs_ = 0;  // just stopped: the motor is still turning
     current_ = 0;
     target_ = 0;
-    dwellMs_ = 0;
   }
 
   void update(uint16_t dtMs, const RobotConfig &cfg) {
@@ -368,16 +383,19 @@ class MotorChannel {
     // Direction change: brake to zero first, then wait, then accelerate the other way
     bool reversing = current_ != 0 && target_ != 0 && ((current_ > 0) != (target_ > 0));
     int16_t goal = reversing ? 0 : target_;
-    if (current_ == 0 && dwellMs_ > 0) {
-      dwellMs_ = dtMs >= dwellMs_ ? 0 : (uint16_t)(dwellMs_ - dtMs);
-      return;
+    if (current_ == 0) {
+      int8_t dir = goal > 0 ? 1 : (goal < 0 ? -1 : 0);
+      bool mustWait = dir != 0 && lastDir_ != 0 && dir != lastDir_ && zeroMs_ < cfg.reverseDwellMs;
+      zeroMs_ = (uint16_t)Fw::clampI((int32_t)zeroMs_ + dtMs, 0, 0xFFFF);
+      if (mustWait) return;
     }
     bool speedingUp = Fw::absI(goal) > Fw::absI(current_);
     float rate = (float)(speedingUp ? cfg.accelPwmPerSec : cfg.decelPwmPerSec) * dtMs / 1000.0f;
     float diff = (float)goal - cur;
     cur = Fw::absF(diff) <= rate ? (float)goal : cur + (diff > 0 ? rate : -rate);
     int16_t next = Fw::roundI(cur);
-    if (next == 0 && current_ != 0 && reversing) dwellMs_ = cfg.reverseDwellMs;
+    if (next != 0) lastDir_ = next > 0 ? 1 : -1;
+    else if (current_ != 0) zeroMs_ = 0;
     current_ = next;
   }
 
@@ -387,7 +405,8 @@ class MotorChannel {
  private:
   int16_t current_;
   int16_t target_;
-  uint16_t dwellMs_;
+  uint16_t zeroMs_;  // time at zero output since the last movement
+  int8_t lastDir_;   // direction of the last movement (+1 / −1, 0 = never moved)
 };
 
 class MotorController {
@@ -455,9 +474,11 @@ class MotorController {
 // ===== src/ObstacleSafety.h =====
 // ADR-1 Arduino 1 firmware — HC-SR04 readings and the obstacle safety layer.
 //
-// The sketch measures one echo per ultrasonicPeriodMs with BOUNDED waits (see arduino1.ino):
-// ECHO must rise within echoRiseTimeoutUs of the trigger, and the pulse is timed for at most
-// the configured range. That timing is classified here:
+// One echo is measured per ultrasonicPeriodMs by EchoReading::measure() with BOUNDED waits
+// (no pulseIn): ECHO must be low before the trigger, must rise within echoRiseTimeoutUs, and
+// the pulse is timed for at most the configured range — worst case ≈ 3 ms + 11.8 ms. The pin
+// and clock access is injected (the sketch passes digitalRead/micros, tests a simulated
+// sensor), and all time arithmetic is micros()-wrap-safe. The timing is classified as:
 //   VALID        an echo inside the range (distance in mm)
 //   NO_ECHO      the sensor answered but nothing reflected within range — the path is clear
 //   NO_RESPONSE  ECHO never rose: missing / disconnected / dead sensor  → counts as a FAULT
@@ -515,6 +536,41 @@ struct EchoReading {
 
   /** Echo pulse width (µs) that corresponds to `mm`. */
   static uint32_t widthForMm(uint32_t mm) { return mm * 2000UL / 343UL; }
+
+  /**
+   * One bounded HC-SR04 measurement. `Io` provides bool echoHigh(), uint32_t nowUs() and
+   * void trigger() (the 10 µs TRIG pulse).
+   */
+  template <class Io>
+  static EchoReading measure(Io &io, const RobotConfig &cfg) {
+    if (io.echoHigh()) {  // a previous pulse is still running (or ECHO is stuck high): unusable
+      EchoReading r;
+      r.status = ECHO_INVALID;
+      r.distanceMm = 0;
+      return r;
+    }
+    io.trigger();
+    uint32_t t0 = io.nowUs();
+    bool rose = false;
+    while ((uint32_t)(io.nowUs() - t0) < cfg.echoRiseTimeoutUs) {
+      if (io.echoHigh()) {
+        rose = true;
+        break;
+      }
+    }
+    if (!rose) return classify(false, false, 0, cfg);
+    uint32_t start = io.nowUs();
+    uint32_t maxWidth = widthForMm(cfg.maxRangeMm) + 100;
+    uint32_t width = 0;
+    bool ended = false;
+    while ((width = (uint32_t)(io.nowUs() - start)) < maxWidth) {
+      if (!io.echoHigh()) {
+        ended = true;
+        break;
+      }
+    }
+    return classify(true, ended, width, cfg);
+  }
 };
 
 class ObstacleSafety {
@@ -839,15 +895,28 @@ class RouteTable {
 // Diagnostics expose raw, filtered and darkness values. Calibration capture records the
 // minimum and maximum of the filtered readings while the operator sweeps the sensors over
 // tape and floor.
+//
+// calibrated() is true only for a PLAUSIBLE calibration from a real source: a capture, a
+// record loaded from EEPROM, or values the operator declared measured in Config.h
+// (ldrCalibrationMeasured). The simulator placeholder values in Config.h never count.
+// Plausible = every value inside the 10-bit ADC range, white–black ≥ minCalibrationSpan, and
+// white on the side whiteReadsHigh says (catches swapped values and a rewired divider).
 #ifndef ADR_LINE_SENSOR_H
 #define ADR_LINE_SENSOR_H
+
+enum CalibrationSource { CAL_PLACEHOLDER = 0, CAL_CONFIG, CAL_STORED, CAL_CAPTURED };
 
 class LineSensor {
  public:
   static const uint8_t LEFT = 0;
   static const uint8_t RIGHT = 1;
 
-  explicit LineSensor(RobotConfig &cfg) : cfg_(cfg), primed_(false), capturing_(false) {
+  explicit LineSensor(RobotConfig &cfg) : cfg_(cfg), primed_(false), capturing_(false), source_(CAL_PLACEHOLDER) {
+    // The Config.h values, restored when a captured / stored calibration is forgotten
+    configWhite_[LEFT] = cfg.whiteLeft;
+    configWhite_[RIGHT] = cfg.whiteRight;
+    configBlack_[LEFT] = cfg.blackLeft;
+    configBlack_[RIGHT] = cfg.blackRight;
     for (uint8_t i = 0; i < 2; ++i) {
       raw_[i] = 0;
       filtered_[i] = 0;
@@ -891,10 +960,40 @@ class LineSensor {
   int16_t filtered(uint8_t i) const { return Fw::roundI(filtered_[i]); }
   bool primed() const { return primed_; }
 
-  /** Calibration is usable: white and black far enough apart on both sensors. */
-  bool calibrated() const {
-    return Fw::absI(cfg_.whiteLeft - cfg_.blackLeft) >= cfg_.minCalibrationSpan
-        && Fw::absI(cfg_.whiteRight - cfg_.blackRight) >= cfg_.minCalibrationSpan;
+  /** One sensor's white/black pair is usable (range, contrast, orientation). */
+  static bool plausible(int16_t white, int16_t black, bool whiteReadsHigh, int16_t minSpan) {
+    if (white < 0 || white > 1023 || black < 0 || black > 1023) return false;
+    if ((whiteReadsHigh ? white - black : black - white) < minSpan) return false;
+    return true;
+  }
+
+  bool calibrationPlausible() const {
+    return plausible(cfg_.whiteLeft, cfg_.blackLeft, cfg_.whiteReadsHigh, cfg_.minCalibrationSpan)
+        && plausible(cfg_.whiteRight, cfg_.blackRight, cfg_.whiteReadsHigh, cfg_.minCalibrationSpan);
+  }
+
+  /** Where the active calibration came from (placeholder = nothing measured yet). */
+  uint8_t calibrationSource() const {
+    if (source_ == CAL_PLACEHOLDER && cfg_.ldrCalibrationMeasured) return CAL_CONFIG;
+    return source_;
+  }
+
+  /** Usable for a mission: plausible AND measured (never the placeholder defaults). */
+  bool calibrated() const { return calibrationPlausible() && calibrationSource() != CAL_PLACEHOLDER; }
+
+  /** Marks the current values as coming from a validated EEPROM record. */
+  void markStored() { source_ = CAL_STORED; }
+
+  /**
+   * Forgets a captured / stored calibration: back to the Config.h values (what the next boot
+   * without an EEPROM record uses). They count only if declared measured.
+   */
+  void clearCalibration() {
+    cfg_.whiteLeft = configWhite_[LEFT];
+    cfg_.whiteRight = configWhite_[RIGHT];
+    cfg_.blackLeft = configBlack_[LEFT];
+    cfg_.blackRight = configBlack_[RIGHT];
+    source_ = CAL_PLACEHOLDER;
   }
 
   void startCapture() {
@@ -919,6 +1018,7 @@ class LineSensor {
     cfg_.blackLeft = cfg_.whiteReadsHigh ? lo[0] : hi[0];
     cfg_.whiteRight = cfg_.whiteReadsHigh ? hi[1] : lo[1];
     cfg_.blackRight = cfg_.whiteReadsHigh ? lo[1] : hi[1];
+    source_ = CAL_CAPTURED;
     return true;
   }
 
@@ -931,6 +1031,9 @@ class LineSensor {
   bool black_[2];
   bool primed_;
   bool capturing_;
+  uint8_t source_;
+  int16_t configWhite_[2];
+  int16_t configBlack_[2];
   int16_t capMin_[2];
   int16_t capMax_[2];
 };
@@ -1930,6 +2033,89 @@ class StatusIndicator {
 
 #endif
 
+// ===== src/CalibrationStore.h =====
+// ADR-1 Arduino 1 firmware — LDR calibration record (persisted in EEPROM by the sketch).
+//
+// 13 bytes:  'A' 'L' version flags  wL wR bL bR (int16 little-endian)  CRC-8
+//   flags bit 0 = whiteReadsHigh at the time of the capture
+// decode() applies the record ONLY if every check passes, else the configuration is left
+// untouched and the robot stays uncalibrated (it then refuses to start):
+//   EMPTY        no record of ours (a new board reads 0xFF, or another sketch's data)
+//   CORRUPT      wrong version or checksum (an interrupted write, a worn cell)
+//   MISMATCH     captured with the other divider orientation — the wiring/config changed
+//   IMPLAUSIBLE  values out of range or without enough contrast
+// Only the encode/decode logic lives here (host-tested); EEPROM access is in the sketch,
+// which writes only on an explicit operator command while no mission runs (EEPROM.update:
+// unchanged bytes are not rewritten, so the ≈ 100 000-cycle endurance is not a concern).
+#ifndef ADR_CALIBRATION_STORE_H
+#define ADR_CALIBRATION_STORE_H
+
+enum CalibrationLoad { CAL_LOAD_OK = 0, CAL_LOAD_EMPTY, CAL_LOAD_CORRUPT, CAL_LOAD_MISMATCH, CAL_LOAD_IMPLAUSIBLE };
+
+struct CalibrationStore {
+  static const uint8_t SIZE = 13;
+  static const uint8_t MAGIC0 = 'A';
+  static const uint8_t MAGIC1 = 'L';
+  static const uint8_t VERSION = 1;
+
+  static void encode(const RobotConfig &cfg, uint8_t *out) {
+    out[0] = MAGIC0;
+    out[1] = MAGIC1;
+    out[2] = VERSION;
+    out[3] = cfg.whiteReadsHigh ? 1 : 0;
+    putI16(out + 4, cfg.whiteLeft);
+    putI16(out + 6, cfg.whiteRight);
+    putI16(out + 8, cfg.blackLeft);
+    putI16(out + 10, cfg.blackRight);
+    out[SIZE - 1] = crc8(out, SIZE - 1);
+  }
+
+  /** The record at `addr` lies inside an EEPROM of `eepromSize` bytes. */
+  static bool fits(uint16_t addr, uint16_t eepromSize) {
+    return eepromSize >= SIZE && addr <= (uint16_t)(eepromSize - SIZE);
+  }
+
+  /** An erased record (what a blank EEPROM holds). */
+  static void erase(uint8_t *out) {
+    for (uint8_t i = 0; i < SIZE; ++i) out[i] = 0xFF;
+  }
+
+  /** Validates `in` and, only if it is fully valid, applies it to `cfg`. */
+  static uint8_t decode(const uint8_t *in, RobotConfig &cfg) {
+    if (in[0] != MAGIC0 || in[1] != MAGIC1) return CAL_LOAD_EMPTY;
+    if (in[2] != VERSION || crc8(in, SIZE - 1) != in[SIZE - 1]) return CAL_LOAD_CORRUPT;
+    if ((in[3] & 1) != (cfg.whiteReadsHigh ? 1 : 0)) return CAL_LOAD_MISMATCH;
+    int16_t wl = getI16(in + 4), wr = getI16(in + 6), bl = getI16(in + 8), br = getI16(in + 10);
+    if (!LineSensor::plausible(wl, bl, cfg.whiteReadsHigh, cfg.minCalibrationSpan)
+        || !LineSensor::plausible(wr, br, cfg.whiteReadsHigh, cfg.minCalibrationSpan))
+      return CAL_LOAD_IMPLAUSIBLE;
+    cfg.whiteLeft = wl;
+    cfg.whiteRight = wr;
+    cfg.blackLeft = bl;
+    cfg.blackRight = br;
+    return CAL_LOAD_OK;
+  }
+
+  /** CRC-8, polynomial 0x07 (detects every single-bit and every burst error ≤ 8 bits). */
+  static uint8_t crc8(const uint8_t *data, uint8_t n) {
+    uint8_t crc = 0;
+    for (uint8_t i = 0; i < n; ++i) {
+      crc ^= data[i];
+      for (uint8_t b = 0; b < 8; ++b) crc = (uint8_t)((crc & 0x80) ? (crc << 1) ^ 0x07 : crc << 1);
+    }
+    return crc;
+  }
+
+ private:
+  static void putI16(uint8_t *p, int16_t v) {
+    p[0] = (uint8_t)((uint16_t)v & 0xFF);
+    p[1] = (uint8_t)((uint16_t)v >> 8);
+  }
+  static int16_t getI16(const uint8_t *p) { return (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8)); }
+};
+
+#endif
+
 struct RobotInputs {
   int16_t ldrLeft;
   int16_t ldrRight;
@@ -1966,6 +2152,7 @@ class RobotController {
     mission_.takeChanged();
     if (!estop_.available()) telemetry_.sendEvent(EV_ESTOP_UNAVAILABLE);
     if (!routeValid_) telemetry_.sendEvent(EV_ROUTE_INVALID);
+    if (!line_.calibrated()) telemetry_.sendEvent(EV_SENSOR_UNCALIBRATED);
   }
 
   /**
@@ -2011,6 +2198,49 @@ class RobotController {
   /** Operator commands from outside the control step (USB serial): run on the next tick. */
   void commandStart() { pendingStart_ = true; }
   void commandStop() { pendingStop_ = true; }
+
+  // ---------------------------------------------------------------------- LDR calibration
+  // Operator procedure over USB serial (the sketch persists the record in EEPROM). Every
+  // step is refused while a mission is active, and a start is refused while capturing.
+
+  /** Applies a stored record (call before begin()). @return a CalibrationLoad code */
+  uint8_t loadCalibration(const uint8_t *record) {
+    uint8_t r = CalibrationStore::decode(record, cfg_);
+    if (r == CAL_LOAD_OK) line_.markStored();
+    return r;
+  }
+
+  /** @return false if a mission is active */
+  bool startCalibration() {
+    if (mission_.active()) return false;
+    line_.startCapture();
+    return true;
+  }
+
+  /**
+   * Ends the capture. @return true with `record` filled (for EEPROM) if it was usable;
+   * false: calibration unchanged.
+   */
+  bool finishCalibration(uint8_t *record) {
+    if (mission_.active() || !line_.capturing()) return false;
+    bool ok = line_.finishCapture() && line_.calibrationPlausible();
+    if (!ok) {
+      telemetry_.sendEvent(EV_CALIBRATION_FAILED);
+      return false;
+    }
+    CalibrationStore::encode(cfg_, record);
+    telemetry_.sendEvent(EV_CALIBRATED);
+    return true;
+  }
+
+  /** Drops the captured/stored calibration. @return true with an erased `record` for EEPROM */
+  bool forgetCalibration(uint8_t *record) {
+    if (mission_.active()) return false;
+    line_.clearCalibration();
+    CalibrationStore::erase(record);
+    if (!line_.calibrated()) telemetry_.sendEvent(EV_SENSOR_UNCALIBRATED);
+    return true;
+  }
 
   // ---------------------------------------------------------------------- read-only access
   uint8_t missionState() const { return mission_.state(); }
@@ -2111,6 +2341,7 @@ class RobotController {
     if (estop_.latched() || (estop_.available() && !estop_.circuitClosed())) return EV_ESTOP;
     if (obstacle_.state() == SAFE_SENSOR_FAULT || obstacle_.state() == SAFE_INITIALIZING) return EV_SENSOR_FAULT;
     if (obstacle_.state() == SAFE_OBSTACLE_STOP) return EV_OBSTACLE;
+    if (line_.capturing()) return EV_CALIBRATING;
     if (!line_.calibrated()) return EV_SENSOR_UNCALIBRATED;
     if (gripper_.frozen()) return EV_GRIPPER_LOCKED;
     if (!mission_.canStart()) return EV_START_REFUSED;
@@ -2235,6 +2466,8 @@ class RobotController {
 
 #endif
 
+extern char __heap_start;  // linker: first byte after .data/.bss (no heap is used)
+
 RobotConfig config;
 RouteTable route;
 RobotController robot(config, route);
@@ -2255,6 +2488,79 @@ struct Hal {
   static bool diagnostics;
   static uint32_t lastDiagMs;
   static int16_t lastServoDeg;
+  static const uint8_t STACK_CANARY = 0xA5;
+
+  /** HC-SR04 pins and clock for EchoReading::measure (bounded, no pulseIn). */
+  struct EchoIo {
+    bool echoHigh() { return digitalRead(Pins::US_ECHO) == HIGH; }
+    uint32_t nowUs() { return micros(); }
+    void trigger() {
+      digitalWrite(Pins::US_TRIG, LOW);
+      delayMicroseconds(2);
+      digitalWrite(Pins::US_TRIG, HIGH);
+      delayMicroseconds(10);
+      digitalWrite(Pins::US_TRIG, LOW);
+    }
+  };
+
+  /**
+   * Fills the free RAM between the static data and the stack with a marker, so the
+   * never-used stack can be measured later (`d` diagnostics). Called first in setup(), while
+   * only the timer0 interrupt runs; 32 bytes below the stack pointer stay untouched for it.
+   */
+  static void paintStack() {
+    uint8_t *p = (uint8_t *)&__heap_start;
+    uint8_t *limit = (uint8_t *)(SP - 32);
+    while (p < limit) *p++ = STACK_CANARY;
+  }
+
+  /** Bytes of RAM the stack has never reached since boot (the SRAM safety margin). */
+  static uint16_t stackNeverUsed() {
+    const uint8_t *p = (const uint8_t *)&__heap_start;
+    uint16_t n = 0;
+    while (p + n < (const uint8_t *)RAMEND && p[n] == STACK_CANARY) ++n;
+    return n;
+  }
+
+  static bool eepromAddressValid() { return CalibrationStore::fits(config.calibrationEepromAddr, E2END + 1); }
+
+  static void readCalibrationRecord(uint8_t *rec) {
+    for (uint8_t i = 0; i < CalibrationStore::SIZE; ++i) rec[i] = EEPROM.read(config.calibrationEepromAddr + i);
+  }
+
+  /** Writes a record (unchanged bytes are skipped) and reads it back. @return verified */
+  static bool writeCalibrationRecord(const uint8_t *rec) {
+    if (!eepromAddressValid()) return false;
+    for (uint8_t i = 0; i < CalibrationStore::SIZE; ++i) EEPROM.update(config.calibrationEepromAddr + i, rec[i]);
+    uint8_t check[CalibrationStore::SIZE];
+    readCalibrationRecord(check);
+    return memcmp(rec, check, CalibrationStore::SIZE) == 0;
+  }
+
+  static void printCalibration() {
+    Serial.print(F(" white L/R "));
+    Serial.print(config.whiteLeft);
+    Serial.print('/');
+    Serial.print(config.whiteRight);
+    Serial.print(F("  black L/R "));
+    Serial.print(config.blackLeft);
+    Serial.print('/');
+    Serial.println(config.blackRight);
+  }
+
+  static void loadCalibration() {
+    uint8_t rec[CalibrationStore::SIZE];
+    if (eepromAddressValid()) readCalibrationRecord(rec);
+    else CalibrationStore::erase(rec);  // misconfigured address: never read past the EEPROM
+    uint8_t r = robot.loadCalibration(rec);
+    if (r == CAL_LOAD_OK && config.ldrCalibrationMeasured) Serial.print(F("CAL loaded from EEPROM (overrides Config.h; F forgets it):"));
+    else if (r == CAL_LOAD_OK) Serial.print(F("CAL loaded from EEPROM:"));
+    else if (r == CAL_LOAD_EMPTY) Serial.print(F("CAL none stored:"));
+    else if (r == CAL_LOAD_MISMATCH) Serial.print(F("CAL stored for the other divider orientation, ignored:"));
+    else Serial.print(F("CAL stored record invalid, ignored:"));
+    printCalibration();
+    if (!robot.line().calibrated()) Serial.println(F("LDRs NOT calibrated: start is refused until you calibrate (c ... C)"));
+  }
 
   static void safeMotorPins() {
     const uint8_t pins[] = {Pins::MOTOR_IN1, Pins::MOTOR_IN2, Pins::MOTOR_IN3, Pins::MOTOR_IN4, Pins::MOTOR_EN1, Pins::MOTOR_EN2};
@@ -2264,44 +2570,10 @@ struct Hal {
     }
   }
 
-  /**
-   * One HC-SR04 measurement with bounded waits (worst case ≈ echoRiseTimeoutUs + range time,
-   * ≈ 15 ms): ECHO must rise after the trigger (else the sensor is missing/disconnected),
-   * and the pulse is timed only up to the configured range (longer = nothing in range).
-   * Interrupt-driven timing is not possible here: SoftwareSerial owns all pin-change vectors.
-   */
+  /** One bounded HC-SR04 measurement (worst case ≈ 15 ms; SoftwareSerial owns all pin-change vectors). */
   static EchoReading measureEcho() {
-    if (digitalRead(Pins::US_ECHO) == HIGH) {  // a previous pulse is still running: unusable
-      EchoReading r;
-      r.status = ECHO_INVALID;
-      r.distanceMm = 0;
-      return r;
-    }
-    digitalWrite(Pins::US_TRIG, LOW);
-    delayMicroseconds(2);
-    digitalWrite(Pins::US_TRIG, HIGH);
-    delayMicroseconds(10);
-    digitalWrite(Pins::US_TRIG, LOW);
-    uint32_t t0 = micros();
-    bool rose = false;
-    while ((uint32_t)(micros() - t0) < config.echoRiseTimeoutUs) {
-      if (digitalRead(Pins::US_ECHO) == HIGH) {
-        rose = true;
-        break;
-      }
-    }
-    if (!rose) return EchoReading::classify(false, false, 0, config);
-    uint32_t start = micros();
-    uint32_t maxWidth = EchoReading::widthForMm(config.maxRangeMm) + 100;
-    uint32_t width = 0;
-    bool ended = false;
-    while ((width = micros() - start) < maxWidth) {
-      if (digitalRead(Pins::US_ECHO) == LOW) {
-        ended = true;
-        break;
-      }
-    }
-    return EchoReading::classify(true, ended, width, config);
+    EchoIo io;
+    return EchoReading::measure(io, config);
   }
 
   static RobotInputs readInputs(uint32_t now) {
@@ -2339,23 +2611,33 @@ struct Hal {
   }
 
   static void handleCommand(int c) {
-    LineSensor &line = robot.lineSensor();
+    uint8_t rec[CalibrationStore::SIZE];
     if (c == 's') robot.commandStart();
     else if (c == 'x') robot.commandStop();
     else if (c == 'd') diagnostics = !diagnostics;
-    else if (c == 'c' && !robot.mission().active()) {
-      line.startCapture();
-      Serial.println(F("CAL: sweep both LDRs over tape and floor, then send C"));
-    } else if (c == 'C' && line.capturing()) {
-      bool ok = line.finishCapture();
-      Serial.print(ok ? F("CAL ok  white L/R ") : F("CAL FAILED (not enough contrast) — kept white L/R "));
-      Serial.print(config.whiteLeft);
-      Serial.print('/');
-      Serial.print(config.whiteRight);
-      Serial.print(F("  black L/R "));
-      Serial.print(config.blackLeft);
-      Serial.print('/');
-      Serial.println(config.blackRight);
+    else if (c == '?') Serial.println(F("s start | x stop | d diagnostics | c calibrate LDRs | C finish+save | F forget calibration"));
+    else if (c == 'c') {
+      if (robot.startCalibration()) Serial.println(F("CAL: sweep both LDRs over tape and floor, then send C"));
+      else Serial.println(F("CAL refused: mission active"));
+    } else if (c == 'C') {
+      if (!robot.line().capturing()) {
+        Serial.println(F("CAL: send c first"));
+      } else if (robot.finishCalibration(rec)) {
+        Serial.print(writeCalibrationRecord(rec) ? F("CAL ok, saved to EEPROM:") : F("CAL ok but EEPROM write FAILED (lost at reset):"));
+        printCalibration();
+      } else {
+        Serial.print(F("CAL FAILED (not enough contrast), unchanged:"));
+        printCalibration();
+      }
+    } else if (c == 'F') {
+      if (!robot.forgetCalibration(rec)) {
+        Serial.println(F("CAL refused: mission active"));
+      } else {
+        Serial.print(writeCalibrationRecord(rec) ? F("CAL forgotten, EEPROM erased. ") : F("CAL forgotten, but the EEPROM erase FAILED. "));
+        if (robot.line().calibrated()) Serial.print(F("Using the measured Config.h values:"));
+        else Serial.print(F("Start refused until recalibrated:"));
+        printCalibration();
+      }
     }
   }
 
@@ -2387,7 +2669,11 @@ struct Hal {
     Serial.print('/');
     Serial.print(robot.motors().rightPwm());
     Serial.print(F(" | servo "));
-    Serial.println(robot.gripper().servoDeg());
+    Serial.print(robot.gripper().servoDeg());
+    Serial.print(F(" | cal "));
+    Serial.print(robot.line().calibrated() ? 1 : 0);
+    Serial.print(F(" | stack never used "));
+    Serial.println(stackNeverUsed());
   }
 };
 
@@ -2400,6 +2686,7 @@ int16_t Hal::lastServoDeg = -1;
 
 void setup() {
   Hal::safeMotorPins();  // first: the motors must never twitch at power-up
+  Hal::paintStack();
   pinMode(Pins::STATUS_LED, OUTPUT);
   pinMode(Pins::BUZZER, OUTPUT);
   digitalWrite(Pins::STATUS_LED, LOW);
@@ -2415,8 +2702,9 @@ void setup() {
   Hal::lastServoDeg = config.gripperBootDeg;
   Serial.begin(115200);
   link.begin(config.linkBaud);
+  Hal::loadCalibration();  // before begin(): the boot telemetry reports the calibration state
   robot.begin(millis());
-  Serial.println(F("ADR-1 Arduino 1 ready — press START (d: diagnostics)"));
+  Serial.println(F("ADR-1 Arduino 1 ready — press START (d: diagnostics, ?: help)"));
 }
 
 void loop() {
@@ -2425,6 +2713,6 @@ void loop() {
   if (robot.tick(now, in)) Hal::echoFresh = false;
   Hal::writeOutputs(robot.outputs(now));
   robot.telemetry().pump(linkSink, config.linkBytesPerLoop);
-  while (Serial.available() > 0) Hal::handleCommand(Serial.read());
+  if (Serial.available() > 0) Hal::handleCommand(Serial.read());  // one command per pass: input cannot starve the control loop
   Hal::printDiagnostics(now);
 }

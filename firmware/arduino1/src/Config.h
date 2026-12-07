@@ -55,9 +55,15 @@ struct RobotConfig {
 
   // --- line sensors (LDR dividers on A0/A1) ---------------------------------------------------
   bool whiteReadsHigh = true;         // divider orientation: white floor gives the higher reading [CAL]
-  int16_t whiteLeft = 920, whiteRight = 920;  // calibrated white / black ADC readings [CAL]
+  // White / black ADC readings. The values below are the SIMULATOR's, i.e. placeholders: a
+  // start is refused until the robot is calibrated — by a capture (USB serial `c` … `C`, saved
+  // to EEPROM and reloaded at every boot), or by entering MEASURED values here and setting
+  // ldrCalibrationMeasured = true. See docs/ARDUINO1_FIRMWARE.md § 7.
+  int16_t whiteLeft = 920, whiteRight = 920;  // [CAL]
   int16_t blackLeft = 90, blackRight = 90;
-  int16_t minCalibrationSpan = 100;   // white–black difference below this = uncalibrated
+  bool ldrCalibrationMeasured = false;  // true ONLY after replacing the four values above with measurements
+  int16_t minCalibrationSpan = 100;   // white–black difference below this = not a usable calibration
+  uint16_t calibrationEepromAddr = 0; // EEPROM address of the 13-byte calibration record
   float filterAlpha = 0.6f;           // EMA weight of a new sample (1 = no filtering)
   float blackOn = 0.55f;              // darkness (0 white … 1 black) to call a sensor black
   float blackOff = 0.45f;             // … and to call it white again (hysteresis)
