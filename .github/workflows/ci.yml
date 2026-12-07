@@ -31,7 +31,7 @@ jobs:
       - name: Tinkercad bundle is up to date
         run: npm run firmware:check
       - uses: arduino/setup-arduino-cli@v2
-      - name: Install the pinned AVR toolchain (arduino:avr + Servo)
+      - name: Install the pinned AVR toolchain (arduino:avr + Servo + LiquidCrystal)
         run: npm run firmware:setup
       - name: Compile for the Arduino Uno (ATmega328P)
         run: npm run firmware:compile

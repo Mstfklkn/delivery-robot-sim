@@ -1,0 +1,82 @@
+# Arduino 1's telemetry queue: boot frames, periodic D:/H, the S: repeat, priority room,
+# dropped frames and E:TLM_OVERFLOW; every pumped byte goes to Arduino 2.
+0 a1reset
+0 a1event BOOT
+0 a1state IDLE
+0 a1event ESTOP_UNAVAILABLE
+0 a1pump 2
+1 a1pump 64
+2 update 0
+20 a1data 500 520 42
+20 a1refresh IDLE
+20 a1pump 64
+240 a1data 500 520 42
+240 a1refresh IDLE
+240 a1pump 64
+260 a1data 501 519 41
+260 a1refresh IDLE
+260 a1pump 64
+500 a1data 502 518 -1
+500 a1refresh IDLE
+500 a1pump 64
+520 update 0
+520 update 1
+560 update 1
+570 update 0
+# the S: repeat after 2000 ms; a change restarts the period
+1980 a1refresh IDLE
+1980 a1pump 64
+2000 a1refresh IDLE
+2000 a1pump 64
+2020 a1refresh IDLE
+2020 a1state NAVIGATING_TO_PICKUP
+2040 a1refresh NAVIGATING_TO_PICKUP
+2040 a1pump 64
+4000 a1refresh NAVIGATING_TO_PICKUP
+4000 a1pump 64
+4020 a1refresh NAVIGATING_TO_PICKUP
+4020 a1pump 64
+4040 a1refresh NAVIGATING_TO_PICKUP
+4040 a1pump 64
+4100 update 0
+# fill the queue with priority frames: periodic frames are refused, then a priority frame is lost
+5000 a1event OBSTACLE
+5000 a1event CLEAR
+5000 a1event OBSTACLE
+5000 a1event CLEAR
+5000 a1event OBSTACLE
+5000 a1event CLEAR
+5000 a1data 1 2 3
+5000 a1event LINE_LOST
+5000 a1event LINE_FOUND
+5000 a1event JUNCTION
+5000 a1event MARKER
+5000 a1event SENSOR_UNCALIBRATED
+5000 a1event SENSOR_UNCALIBRATED
+5000 a1event SENSOR_UNCALIBRATED
+5000 a1event GRIP_UNVERIFIED
+5000 a1pump 2
+5001 a1pump 0
+5002 a1pump 40
+5003 a1pump 40
+5004 a1pump 80
+5005 a1pump 80
+5100 update 0
+5100 stat
+5110 update 1
+5150 update 1
+5160 update 0
+5200 update 0
+5210 update 1
+5250 update 1
+5260 update 0
+5300 update 0
+5310 update 1
+5350 update 1
+5360 update 0
+5400 update 0
+5410 update 1
+5450 update 1
+5460 update 0
+5500 update 0
+5600 update 0

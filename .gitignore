@@ -6,3 +6,6 @@ playwright-report/
 .DS_Store
 firmware/build/
 !firmware/dist/
+
+# raw screen recordings (large); the compressed demo lives in docs/media/
+/*.mov

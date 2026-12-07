@@ -1,0 +1,42 @@
+# D4 button: debounce, a button held at power-up, holding does not repeat, bounces.
+0 update 1
+40 update 1
+100 update 1
+200 update 1
+300 update 0
+320 update 0
+340 update 0
+# held at boot was ignored; now a clean press
+400 update 1
+429 update 1
+430 update 1
+431 update 1
+# holding for a long time does not cycle again
+1000 update 1
+2000 update 1
+2010 update 0
+2040 update 0
+# bounces shorter than the debounce time do not count
+2100 update 1
+2110 update 0
+2120 update 1
+2130 update 0
+2140 update 1
+2160 update 0
+2200 update 0
+# a press, then release bounce while released
+2300 update 1
+2340 update 1
+2350 update 0
+2355 update 1
+2360 update 0
+2400 update 0
+2500 update 1
+2531 update 1
+2600 update 0
+2700 update 1
+2731 update 1
+2800 update 0
+2900 update 1
+2931 update 1
+3000 update 0

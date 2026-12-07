@@ -357,6 +357,64 @@ TEST(telemetry_reports_an_overflow_of_priority_frames) {
   CHECK(sink.out.find("E:TLM_OVERFLOW\n") != std::string::npos);
 }
 
+TEST(telemetry_repeats_the_current_state_for_a_receiver_that_joins_late) {
+  // Backward compatible: the repeat is the ordinary S:<STATE> frame, nothing new on the wire
+  RobotConfig cfg;
+  Telemetry t(cfg);
+  StringSink sink;
+  t.sendState(MS_NAVIGATING_TO_PICKUP);  // a change: sent at once, restarts the repeat timer
+  const uint32_t period = cfg.stateRefreshMs;
+  for (uint32_t ms = 20; ms + 20 <= period; ms += 20) t.refreshState(ms, MS_NAVIGATING_TO_PICKUP);
+  while (t.pending() > 0) t.pump(sink, 8);
+  CHECK(sink.out == "S:NAVIGATING_TO_PICKUP\n");  // no repeat before the period
+  t.refreshState(cfg.stateRefreshMs, MS_NAVIGATING_TO_PICKUP);
+  while (t.pending() > 0) t.pump(sink, 8);
+  CHECK(sink.out == "S:NAVIGATING_TO_PICKUP\nS:NAVIGATING_TO_PICKUP\n");
+  // A change in between restarts the period: a change at about 3500 ms (1500 ms after the
+  // repeat) pushes the next repeat to about 5500 ms instead of 4000 ms. sendState() has no clock:
+  // it uses the previous control tick (3480 ms), so the repeat is due from 5480 ms.
+  sink.out.clear();
+  for (uint32_t ms = cfg.stateRefreshMs + 20; ms < 3500; ms += 20) t.refreshState(ms, MS_NAVIGATING_TO_PICKUP);
+  t.sendState(MS_PICKUP_IN_PROGRESS);
+  for (uint32_t ms = 3500; ms < 5480; ms += 20) t.refreshState(ms, MS_PICKUP_IN_PROGRESS);
+  while (t.pending() > 0) t.pump(sink, 8);
+  CHECK(sink.out == "S:PICKUP_IN_PROGRESS\n");  // no repeat at 4000 ms
+  t.refreshState(5480, MS_PICKUP_IN_PROGRESS);
+  while (t.pending() > 0) t.pump(sink, 8);
+  CHECK(sink.out == "S:PICKUP_IN_PROGRESS\nS:PICKUP_IN_PROGRESS\n");
+}
+
+TEST(telemetry_a_state_repeat_that_did_not_fit_is_retried_without_waiting_a_full_period) {
+  RobotConfig cfg;
+  Telemetry t(cfg);
+  StringSink sink;
+  for (int i = 0; i < 8; ++i) t.sendEvent(EV_OBSTACLE);  // 88 bytes queued: below the periodic reserve
+  t.refreshState(cfg.stateRefreshMs, MS_IDLE);            // due, but no room: dropped
+  while (t.pending() > 0) t.pump(sink, 8);
+  CHECK(sink.out.find("S:IDLE") == std::string::npos);
+  CHECK(sink.out.find("E:OBSTACLE") != std::string::npos);
+  t.refreshState(cfg.stateRefreshMs + 20, MS_IDLE);  // room again: sent on the next tick
+  while (t.pending() > 0) t.pump(sink, 8);
+  CHECK(sink.out.find("S:IDLE\n") != std::string::npos);
+}
+
+TEST(telemetry_state_repeat_is_periodic_traffic_and_can_be_disabled) {
+  RobotConfig cfg;
+  Telemetry t(cfg);
+  StringSink sink;
+  // Never drained: the repeat must not eat the room kept for state / event frames
+  for (uint32_t ms = 0; ms < 60000; ms += 250) {
+    t.schedule(ms, 1000, 1000, 199);
+    t.refreshState(ms, MS_IDLE);
+  }
+  CHECK(t.freeBytes() >= Telemetry::PERIODIC_RESERVE);
+  RobotConfig off;
+  off.stateRefreshMs = 0;
+  Telemetry quiet(off);
+  for (uint32_t ms = 0; ms < 20000; ms += 100) quiet.refreshState(ms, MS_IDLE);
+  CHECK_EQ(quiet.pending(), 0);
+}
+
 TEST(telemetry_formats_integers) {
   char buf[16];
   uint8_t n = Telemetry::appendInt(buf, 0, -2);

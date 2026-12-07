@@ -6,6 +6,9 @@
 //   D:<left>,<right>,<distance>  raw LDR readings (0–1023) and the obstacle distance in cm
 //                        (-1 = no echo within range, -2 = no valid reading / sensor fault)
 //   H                    heartbeat
+// S: is also repeated every stateRefreshMs (periodic, lowest priority), so a receiver that
+// starts late or loses the link learns the current state without waiting for a change. The
+// repeat is the same S: frame, so receivers that only expect S: on a change are unaffected.
 // Frames are queued in a ring buffer and written a few bytes per loop pass (pump):
 // SoftwareSerial transmits with interrupts disabled (≈ 1 ms per byte at 9600 baud), so
 // sending a whole frame at once would stall the control loop. State and event frames have
@@ -36,7 +39,7 @@ class Telemetry {
     head_ = tail_ = count_ = 0;
     droppedPriority_ = 0;
     droppedPeriodic_ = 0;
-    lastDataMs_ = lastBeatMs_ = nowMs;
+    lastDataMs_ = lastBeatMs_ = lastStateMs_ = lastCallMs_ = nowMs;
   }
 
   void sendState(uint8_t state) {
@@ -44,7 +47,7 @@ class Telemetry {
     buf[0] = 'S';
     buf[1] = ':';
     Names::copy(MISSION_STATE_NAMES, state, buf + 2, sizeof(buf) - 2);
-    queue(buf, true);
+    if (queue(buf, true)) lastStateMs_ = lastCallMs_;  // queued: the next repeat is a full period away
   }
 
   void sendEvent(uint8_t event) {
@@ -75,6 +78,17 @@ class Telemetry {
       lastBeatMs_ = nowMs;
       queue("H", false);
     }
+  }
+
+  /** Periodic S:<state> repeat (see the header). Call every control tick with the current state. */
+  void refreshState(uint32_t nowMs, uint8_t state) {
+    lastCallMs_ = nowMs;
+    if (cfg_.stateRefreshMs == 0 || !Fw::elapsed(nowMs, lastStateMs_, cfg_.stateRefreshMs)) return;
+    char buf[28];
+    buf[0] = 'S';
+    buf[1] = ':';
+    Names::copy(MISSION_STATE_NAMES, state, buf + 2, sizeof(buf) - 2);
+    if (queue(buf, false)) lastStateMs_ = nowMs;  // not queued: retried on the next tick
   }
 
   /** Writes at most maxBytes queued bytes. */
@@ -111,17 +125,19 @@ class Telemetry {
   }
 
  private:
-  void queue(const char *text, bool priority) {
+  /** Queues one frame; returns false (and counts the drop) if it does not fit. */
+  bool queue(const char *text, bool priority) {
     uint8_t len = (uint8_t)strlen(text);
     uint8_t needed = (uint8_t)(len + 1);
     uint8_t room = freeBytes();
     if (needed > room || (!priority && room < needed + PERIODIC_RESERVE)) {
       if (priority) ++droppedPriority_;
       else ++droppedPeriodic_;
-      return;
+      return false;
     }
     for (uint8_t i = 0; i < len; ++i) push((uint8_t)text[i]);
     push('\n');
+    return true;
   }
 
   void push(uint8_t b) {
@@ -139,6 +155,8 @@ class Telemetry {
   uint16_t droppedPeriodic_ = 0;
   uint32_t lastDataMs_ = 0;
   uint32_t lastBeatMs_ = 0;
+  uint32_t lastStateMs_ = 0;
+  uint32_t lastCallMs_ = 0;  // latest time seen by refreshState (sendState has no clock)
 };
 
 #endif

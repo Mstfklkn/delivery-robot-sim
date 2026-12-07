@@ -70,7 +70,7 @@ function safetyTelemetry(safety, arbiter, config) {
  *          safety?: object, arbiter?: object}} source
  */
 export function createTelemetrySnapshot({
-  robot, sim, mode, fps = 0, line = null, safety = null, arbiter = null, navigation = null, packages = null,
+  robot, sim, mode, fps = 0, line = null, safety = null, arbiter = null, navigation = null, packages = null, telemetry = null,
 }) {
   const { pose, body, config } = robot
   const heading = ((pose.theta * RAD_TO_DEG) % 360 + 360) % 360
@@ -95,5 +95,6 @@ export function createTelemetrySnapshot({
     safety: safetyTelemetry(safety, arbiter, config),
     navigation: navigation ? navigation.snapshot : null,
     packages: packages ? packages.snapshot : null,
+    arduinoLink: telemetry ? telemetry.snapshot : null,
   })
 }

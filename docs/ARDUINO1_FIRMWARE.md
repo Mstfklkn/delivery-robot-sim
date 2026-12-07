@@ -4,15 +4,17 @@ Firmware for **Arduino 1** (the main robot controller, Arduino Uno / ATmega328P)
 two-Arduino delivery robot. It reproduces the essential autonomous behaviour of the 3D
 simulator on the real hardware: line following, junction decisions along a configured
 route, ultrasonic obstacle safety, servo-gripper pickup and delivery, a mission state machine
-and telemetry to Arduino 2. Arduino 2 (LCD) is Phase 7 and is not changed here.
+and telemetry to Arduino 2. The Arduino 2 LCD display is Phase 7: see
+[`ARDUINO2_TELEMETRY.md`](ARDUINO2_TELEMETRY.md). Phase 7 changed only one thing here: the
+telemetry repeats `S:<STATE>` every 2 s (§ 1, `Telemetry.h`). The control behaviour is unchanged.
 
 > **Validation status (what has actually been run).**
-> * **Host tests:** 107 C++ tests / 561 checks pass (`npm test`), built with `-Werror` and
+> * **Host tests:** 110 C++ tests / 570 checks pass (`npm test`), built with `-Werror` and
 >   AddressSanitizer + UBSan.
 > * **Static checks:** 12 Vitest checks on the sources and the bundle.
 > * **Uno compile:** the exact Tinkercad file compiles for the ATmega328P, both with the
 >   repository's avr-gcc build and with `arduino-cli compile` (the real Arduino builder).
->   Flash 23,582 / 32,256 B (73.1 %), static SRAM 975 / 2,048 B (47.6 %). See § 3.1.
+>   Flash 23,890 / 32,256 B (74.1 %), static SRAM 985 / 2,048 B (48.1 %). See § 3.1.
 > * **Not run yet:** Tinkercad and a physical robot. Those are the manual procedures in
 >   [§ 6](#6-tinkercad-setup-instructions) and [§ 8](#8-test-scenarios).
 
@@ -75,7 +77,7 @@ RobotController (src/RobotController.h) — every 20 ms:
 | `GripperController.h` | gradual servo motion, carry lock, freeze; honest grip verification |
 | `PackageHandler.h` | pickup and delivery sequences, retries, timeouts |
 | `MissionManager.h` | the 11-state mission machine with a transition table |
-| `Telemetry.h` | `S:` `E:` `D:` `H` frames in a ring buffer, metered output |
+| `Telemetry.h` | `S:` `E:` `D:` `H` frames in a ring buffer, metered output; `S:` also repeated every `stateRefreshMs` (2 s) as periodic traffic, so a late or reconnected Arduino 2 learns the state (Phase 7, same frame format) |
 | `StatusIndicator.h` | LED and buzzer patterns without `delay()` |
 | `RobotController.h` | ties everything together; the safety arbiter |
 
@@ -187,10 +189,10 @@ Source of truth: the existing Tinkercad circuit. **No pin was changed.**
 
 | | Used | Limit | Notes |
 |---|---|---|---|
-| Flash (avr-gcc 7.3.0, `-Os -flto`) | 23,582 B | 32,256 B (73.1 %) | `arduino-cli compile` reports 22,980 B (71 %) |
-| Static SRAM (`.data` + `.bss`) | 975 B | 2,048 B (47.6 %) | `arduino-cli` reports 956 B; 1,073–1,092 B remain for the stack |
-| Largest stack frames | 42 B `RobotController::report`, 40 B `sense`, 34 B telemetry frames | | from `-fstack-usage` |
-| Sum of **all** sketch stack frames | 744 B | 1,073 B | a very conservative bound: no real call chain nests them all |
+| Flash (avr-gcc 7.3.0, `-Os -flto`) | 23,890 B | 32,256 B (74.1 %) | `arduino-cli compile` reports 23,288 B (72 %) |
+| Static SRAM (`.data` + `.bss`) | 985 B | 2,048 B (48.1 %) | `arduino-cli` reports 966 B; 1,063–1,082 B remain for the stack |
+| Largest stack frames | 53 B `RobotController::report` (with the inlined `S:` repeat), 40 B `sense`, 34 B telemetry frames | | from `-fstack-usage` |
+| Sum of **all** sketch stack frames | 755 B | 1,063 B | a very conservative bound: no real call chain nests them all |
 | Dynamic memory | none | | the linked binary contains no `malloc`/`free`/`new` |
 
 `setup()` fills the free RAM with a marker. The `d` diagnostics print **`stack never used`**:
@@ -316,7 +318,8 @@ compile prints a warning if the installed versions differ from the pinned ones.
      **Duplicate**.
    * Rename the copy, e.g. `… – Phase 6 firmware`, and work only in the copy. The original
      circuit stays untouched.
-2. **Save Arduino 2's code for Phase 7.**
+2. **Save Arduino 2's original code** before replacing it with the Phase 7 sketch
+   ([`ARDUINO2_TELEMETRY.md` § 8](ARDUINO2_TELEMETRY.md#8-tinkercad-setup-and-test-procedure-manual)).
    1. In the copy, select **Arduino 2**, open **Code** → **Text**, and copy its code to a file
       (for example `firmware/arduino2/original_tinkercad.ino`).
    2. Note its `SoftwareSerial` pins and the baud rate in `begin(…)`. This firmware sends
@@ -426,7 +429,7 @@ the direction `whiteReadsHigh` says. This catches swapped values and a rewired d
 
 ## 8. Test scenarios
 
-**Automated** (`npm test` → host tests: 107 tests, 561 checks; plus 12 static Vitest checks):
+**Automated** (`npm test` → host tests: 110 tests, 570 checks; plus 12 static Vitest checks):
 * **Motor control:**
   * direction mapping, idle output, speed limits / trim / dead band, acceleration limits;
   * zero-crossing with a pause, also when reversing right after an immediate stop;
@@ -470,7 +473,9 @@ the direction `whiteReadsHigh` says. This catches swapped values and a rewired d
   * missing junction, unexpected marker, lost line;
   * restart while carrying.
 * **Telemetry:** frame formats, metering, priority room, overflow event, distance codes; a full
-  mission at 2 bytes per control period without losing a frame.
+  mission at 2 bytes per control period without losing a frame; the periodic `S:` repeat
+  (restarted by a change, low priority, can be disabled). The receiving side and the link end
+  to end are tested in the Arduino 2 suite (`firmware/test_arduino2/`).
 * **Static (Vitest, `tests/unit/firmware.test.js`):**
   * the bundle is current, holds every module once, defines every type once, and has no
     free functions besides `setup`/`loop`;
@@ -546,16 +551,18 @@ the direction `whiteReadsHigh` says. This catches swapped values and a rewired d
     shift the readings, so recalibrate under the lighting you run in.
   * Tinkercad's simulated EEPROM may not persist between simulation runs.
 * **Telemetry.** Interrupts are off during SoftwareSerial transmission, so the servo can
-  jitter slightly while frames are sent. 9600 baud is kept for compatibility with Arduino 2;
-  19200 would halve the effect (Phase 7).
+  jitter slightly while frames are sent. Phase 7 kept 9600 baud: both ends use it, and the
+  measured load is about 80 B/s (≈ 8 % of the link). 19200 would halve the per-byte
+  interrupt-off time, but needs both sketches changed and is not verified in Tinkercad.
 * **Tinkercad.** It does not simulate a moving robot, motor dynamics or a track. Timing in
   Tinkercad is slower than real time and approximate. Only the I/O behaviour can be checked
   there.
 * **Arduino 2 display.** Mission state names such as `NAVIGATING_TO_DELIVERY` are longer
-  than the 16-character LCD line. Arduino 2 (Phase 7) must abbreviate them.
-* **Arduino 2 link not verified.** The link (A3 → Arduino 2 D2, 9600 baud) follows the
-  documented circuit. The existing Arduino 2 code is not in this repository, so its receive
-  pin and baud rate are unconfirmed until it is copied out of Tinkercad (§ 6, step 2).
+  than the 16-character LCD line. Arduino 2 (Phase 7) shows 16-character labels instead
+  (`RX_STATE_LABELS` / `RX_EVENT_LABELS` in `firmware/arduino2/src/RxCommon.h`).
+* **Arduino 2 link not verified in Tinkercad or on hardware.** The Phase 7 receiver listens
+  on D2 at 9600 baud, matching this firmware. The link is tested end to end on the host only;
+  the original Tinkercad Arduino 2 code was never copied into this repository.
 
 ## 10. How to deploy
 

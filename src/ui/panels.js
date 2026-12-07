@@ -58,6 +58,30 @@ const SAFETY = `
     </div>
   </section>`
 
+const ARDUINO_LINK = `
+  <section class="card card--lcd" data-panel="arduino-link">
+    <h2 class="card__title">Arduino 2 · LCD <small>A1 A3 → A2 D2 · 9600 baud</small></h2>
+    <div class="lcd" role="img" aria-label="Arduino 2 16x2 LCD">
+      <div class="lcd__row" data-bind="lcdRow0" data-testid="lcd-row-0">                </div>
+      <div class="lcd__row" data-bind="lcdRow1" data-testid="lcd-row-1">                </div>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn--primary" data-command="lcdButton" title="Arduino 2 D4: next screen">D4 · next screen</button>
+      <button class="btn" data-command="toggleLink" data-bind="linkCutBtn">Cut link</button>
+      <button class="btn" data-command="toggleLinkNoise" data-bind="linkNoiseBtn">Noise on</button>
+      <button class="btn" data-command="stallArduino2" title="Arduino 2 skips its loop for 2 s: the receive buffer overflows">Stall A2 2 s</button>
+    </div>
+    <dl class="kv kv--tight">
+      <dt>Screen</dt><dd><span class="mono" data-bind="lcdScreen">—</span></dd>
+      <dt>Link (Arduino 2)</dt><dd><span class="chip" data-bind="lcdLink">—</span> <span class="mono dim" data-bind="lcdRxAge"></span></dd>
+      <dt>State known</dt><dd><span class="mono" data-bind="lcdState">—</span></dd>
+      <dt>Frames</dt><dd class="mono">ok <span data-bind="lcdValid">0</span> · rejected <span data-bind="lcdErrors">0</span> (<span data-bind="lcdLastError">OK</span>) · overflows <span data-bind="lcdOverflows">0</span> · losses <span data-bind="lcdLosses">0</span></dd>
+      <dt>Wire</dt><dd class="mono">sent <span data-bind="wireSent">0</span> B · lost <span data-bind="wireLost">0</span> · corrupted <span data-bind="wireCorrupted">0</span> · dropped <span data-bind="wireDropped">0</span></dd>
+      <dt>Arduino 1 queue</dt><dd class="mono"><span data-bind="a1Pending">0</span> B · periodic dropped <span data-bind="a1Dropped">0</span></dd>
+    </dl>
+    <p class="dim small">Simulated. Arduino 1's telemetry queue and Arduino 2's parser/LCD logic are ported from the firmware and checked against it by a golden replay; the events come from watching the simulated robot (outside a delivery mission it reports IDLE). Not a hardware or Tinkercad result.</p>
+  </section>`
+
 const NAVIGATION = `
   <section class="card">
     <h2 class="card__title">Navigation <small>graph route planning</small></h2>
@@ -233,4 +257,4 @@ const EVENT_LOG = `
     <ol class="log" data-bind="log"></ol>
   </section>`
 
-export const PANEL_HTML = [ROBOT_STATUS, SAFETY, NAVIGATION, PACKAGES, AUTONOMY, SENSORS, MOTORS, GRIPPER, PARAMETERS, CONTROLS, EVENT_LOG].join('')
+export const PANEL_HTML = [ROBOT_STATUS, SAFETY, ARDUINO_LINK, NAVIGATION, PACKAGES, AUTONOMY, SENSORS, MOTORS, GRIPPER, PARAMETERS, CONTROLS, EVENT_LOG].join('')

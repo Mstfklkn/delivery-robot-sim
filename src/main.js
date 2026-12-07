@@ -152,7 +152,7 @@ function createApp() {
 }
 
 function startLoop(app) {
-  const { robot, sim, view, model, dashboard, arbiter, line, safety, obstacles, echo, navigation, routeOverlay, packages, packageMeshes } = app
+  const { robot, sim, view, model, dashboard, arbiter, line, safety, obstacles, echo, navigation, routeOverlay, packages, packageMeshes, telemetry } = app
   let last = performance.now()
   let lastUi = 0
   let fps = 60
@@ -193,7 +193,7 @@ function startLoop(app) {
       view.render()
 
       if (now - lastUi >= SIMULATION.telemetryIntervalMs) {
-        dashboard.update(createTelemetrySnapshot({ robot, sim, mode: arbiter.mode, fps, line, safety, arbiter, navigation, packages }))
+        dashboard.update(createTelemetrySnapshot({ robot, sim, mode: arbiter.mode, fps, line, safety, arbiter, navigation, packages, telemetry }))
         lastUi = now
       }
       requestAnimationFrame(frame)

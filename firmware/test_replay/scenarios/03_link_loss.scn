@@ -1,0 +1,54 @@
+# Link timeout, stale data, OLD events, ages, recovery without a fresh state, then with one.
+0 update 0
+100 rx S:NAVIGATING_TO_PICKUP\nD:400,600,80\nE:JUNCTION\n
+100 update 0
+# Sensors: live, then stale after 1000 ms without D: (heartbeats keep the link up)
+110 update 1
+150 update 1
+160 update 0
+600 rx H\n
+1000 rx H\n
+1050 update 0
+1100 update 0
+1101 update 0
+1300 update 0
+# Link lost 1500 ms after the last valid frame (1000)
+2499 update 0
+2500 update 0
+2700 update 0
+# Mission, Events (OLD) and Diagnostics while the link is down, then back to Main
+2710 update 1
+2750 update 1
+2760 update 0
+2800 update 0
+2810 update 1
+2850 update 1
+2860 update 0
+2900 update 0
+2910 update 1
+2950 update 1
+2960 update 0
+3000 update 0
+3010 update 1
+3050 update 1
+3060 update 0
+3100 update 0
+# Main screen while down: ages 9.9s, 10s, 999s, >999s
+10999 update 0
+11199 update 0
+1000998 update 0
+1001200 update 0
+1001300 stat
+# Recovery: a heartbeat brings the link back, but the state stays unknown until an S:
+1001400 rx H\n
+1001400 update 0
+1001400 stat
+1001500 rx S:NAVIGATING_TO_PICKUP\n
+1001600 update 0
+1001610 update 1
+1001650 update 1
+1001660 update 0
+1001700 update 0
+1001800 rx D:401,601,79\n
+1001900 update 0
+1001900 stat

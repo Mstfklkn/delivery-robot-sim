@@ -30,6 +30,7 @@ const PACKAGE_TONE = Object.freeze({
 const DELIVERY_TONE = Object.freeze({
   IDLE: 'muted', COMPLETED: 'ok', FAILED: 'danger', ABORTED: 'warn', PACKAGE_SECURED: 'ok', DELIVERY_CONFIRMED: 'ok',
 })
+const LINK_TONE = Object.freeze({ OK: 'ok', LOST: 'danger', WAIT: 'muted' })
 const GRIPPER_TONE = Object.freeze({ HOLDING: 'ok', OPEN: 'muted', CLOSED: 'muted', OPENING: 'accent', CLOSING: 'accent', STOPPED: 'warn' })
 /** Distance shown by the full width of the ultrasonic bar (cm). */
 const ULTRA_SCALE_CM = 50
@@ -187,6 +188,30 @@ export class Dashboard {
     if (t.safety) this.updateSafety(t.safety)
     if (t.navigation) this.updateNavigation(t.navigation)
     if (t.packages && t.navigation) this.updatePackages(t.packages, t.navigation.mission)
+    if (t.arduinoLink) this.updateArduinoLink(t.arduinoLink)
+  }
+
+  /** The simulated Arduino 2: its LCD exactly as the firmware would draw it, plus link counters. */
+  updateArduinoLink(link) {
+    this.set('lcdRow0', link.lcd[0])
+    this.set('lcdRow1', link.lcd[1])
+    this.set('lcdScreen', `${link.screen + 1}/5 ${link.screenName}`)
+    this.setChip('lcdLink', link.link === 'LOST' ? 'NO LINK' : link.link, LINK_TONE[link.link])
+    this.set('lcdRxAge', link.rxAgeMs === null ? '' : `last frame ${(link.rxAgeMs / 1000).toFixed(1)} s ago`)
+    this.set('lcdState', link.state ?? '? (waiting for S:)')
+    this.set('lcdValid', String(link.validFrames))
+    this.set('lcdErrors', String(link.errors))
+    this.set('lcdLastError', link.lastError)
+    this.set('lcdOverflows', String(link.overflows))
+    this.set('lcdLosses', String(link.linkLosses))
+    this.set('wireSent', String(link.wire.sent))
+    this.set('wireLost', String(link.wire.lost))
+    this.set('wireCorrupted', String(link.wire.corrupted))
+    this.set('wireDropped', String(link.wire.dropped))
+    this.set('a1Pending', String(link.arduino1.pending))
+    this.set('a1Dropped', String(link.arduino1.droppedPeriodic))
+    this.set('linkCutBtn', link.wire.connected ? 'Cut link' : 'Restore link')
+    this.set('linkNoiseBtn', link.wire.noise ? 'Noise off' : 'Noise on')
   }
 
   updatePackages(pk, mission) {

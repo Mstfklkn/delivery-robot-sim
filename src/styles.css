@@ -206,3 +206,14 @@ kbd {
 .progress__step.is-current { color: #fff; border-color: #29b6f6; background: #29b6f633; }
 .progress__step.is-failed { color: var(--danger); border-color: #ff525255; background: #ff525218; }
 .progress--overlay { margin: 0; background: #0d1117cc; padding: 6px; border-radius: 8px; border: 1px solid var(--border); }
+
+/* Phase 7: the simulated Arduino 2 16x2 LCD (HD44780 look, fixed 16 columns) */
+.lcd {
+  display: inline-flex; flex-direction: column; gap: 2px; padding: 8px 10px; margin: 2px 0 8px;
+  background: #1b3a0f; border: 3px solid #0b1a06; border-radius: 4px; box-shadow: inset 0 0 8px #00000088;
+}
+.lcd__row {
+  font: 600 15px/1.25 var(--mono); letter-spacing: 1px; color: #b8f27a; white-space: pre;
+  width: 16ch; text-shadow: 0 0 3px #b8f27a66;
+}
+.small { font-size: 11px; }
