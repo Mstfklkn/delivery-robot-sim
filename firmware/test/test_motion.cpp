@@ -284,6 +284,66 @@ TEST(follower_steers_toward_the_black_sensor) {
   CHECK(c.left > c.right);
 }
 
+TEST(follower_pid_integral_is_bounded_and_unwinds_and_restart_clears_it) {
+  RobotConfig cfg;
+  cfg.kp = 0.0f;
+  cfg.kd = 0.0f;
+  cfg.ki = 100.0f;  // integral only, so its contribution is visible in the correction
+  LineSensor s(cfg);
+  LineFollower f(cfg);
+  EventQueue ev;
+  f.start();
+  feed(s, BLACK, WHITE);  // constant error: line under the left sensor
+  for (int i = 0; i < 200; ++i) f.update(s, 20, ev);  // 4 s: far past the integral limit
+  CHECK(s.error() > 0);
+  // Anti-windup: the integral term stops at ki * integralLimit (below the correction clamp)
+  CHECK_NEAR(f.lastCorrection(), cfg.ki * cfg.integralLimit, 0.01f);
+  CHECK(cfg.ki * cfg.integralLimit < (float)cfg.maxCorrectionPwm);
+  // The opposite error unwinds the clamped integral at once (no stored wind-up beyond the limit)
+  feed(s, WHITE, BLACK);
+  f.update(s, 20, ev);
+  CHECK(f.lastCorrection() < cfg.ki * cfg.integralLimit);
+  // stop()/start() clears the integral: the first new step carries only one sample of it
+  f.stop();
+  f.start();
+  feed(s, BLACK, WHITE);
+  f.update(s, 20, ev);
+  CHECK(f.lastCorrection() > 0);
+  CHECK(f.lastCorrection() <= cfg.ki * s.error() * 0.02f + 0.01f);
+}
+
+TEST(follower_pid_derivative_needs_a_previous_sample_and_the_correction_is_clamped) {
+  RobotConfig cfg;
+  cfg.kp = 0.0f;
+  cfg.ki = 0.0f;
+  cfg.kd = 1.0f;
+  LineSensor s(cfg);
+  LineFollower f(cfg);
+  EventQueue ev;
+  f.start();
+  feed(s, BLACK, WHITE);
+  f.update(s, 20, ev);
+  CHECK_NEAR(f.lastCorrection(), 0.0f, 1e-6f);  // no derivative kick on the first sample
+  f.update(s, 20, ev);
+  CHECK_NEAR(f.lastCorrection(), 0.0f, 1e-6f);  // constant error: zero derivative
+  // A huge gain saturates at maxCorrectionPwm in both directions
+  RobotConfig hot;
+  hot.kp = 100000.0f;
+  LineFollower g(hot);
+  LineSensor t(hot);
+  g.start();
+  feed(t, BLACK, WHITE);
+  WheelCommand c = g.update(t, 20, ev);
+  CHECK_NEAR(g.lastCorrection(), (float)hot.maxCorrectionPwm, 1e-3f);
+  CHECK_EQ(c.left, hot.basePwm - hot.maxCorrectionPwm);
+  CHECK_EQ(c.right, hot.basePwm + hot.maxCorrectionPwm);
+  LineFollower h(hot);
+  h.start();
+  feed(t, WHITE, BLACK);
+  h.update(t, 20, ev);
+  CHECK_NEAR(h.lastCorrection(), -(float)hot.maxCorrectionPwm, 1e-3f);
+}
+
 TEST(follower_detects_line_loss_searches_and_recovers) {
   RobotConfig cfg;
   LineSensor s(cfg);
