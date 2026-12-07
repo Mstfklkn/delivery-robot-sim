@@ -303,6 +303,4 @@ Firmware'den port edilen ve onunla karşılaştırılan kısım telemetri ve LCD
 |---|---|
 | [docs/FINAL_PROJECT_REPORT.md](docs/FINAL_PROJECT_REPORT.md) | Final proje raporu: mimari, fazlar, test sonuçları, bellek, sınırlamalar, doğrulama durumu (Türkçe) |
 | [README.en.md](README.en.md) | Ayrıntılı İngilizce README: tüm fazlar, parametreler, fizik modeli, bilinen sınırlamalar (İngilizce) |
-| [docs/ARDUINO1_FIRMWARE.md](docs/ARDUINO1_FIRMWARE.md) | Arduino 1: mimari, durum makinesi, pinler, kalibrasyon, Tinkercad kurulumu (İngilizce) |
-| [docs/ARDUINO2_TELEMETRY.md](docs/ARDUINO2_TELEMETRY.md) | Arduino 2: protokol, LCD ekranları, simülasyon eşlemesi, testler, Tinkercad test listesi (İngilizce) |
 | [docs/TINKERCAD_AUTONOMY_ROADMAP.md](docs/TINKERCAD_AUTONOMY_ROADMAP.md) | Tinkercad devresi ve otonomi yol haritası (İngilizce) |
