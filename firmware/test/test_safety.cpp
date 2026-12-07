@@ -101,7 +101,7 @@ TEST(echo_measurement_is_bounded_when_the_sensor_is_missing) {
   io.riseAtUs = FakeEcho::NEVER;  // ECHO wire disconnected: never rises
   EchoReading r = EchoReading::measure(io, cfg);
   CHECK_EQ(r.status, ECHO_NO_RESPONSE);
-  CHECK(io.elapsedSinceTrigger() <= cfg.echoRiseTimeoutUs + 50);
+  CHECK(io.elapsedSinceTrigger() <= (uint32_t)cfg.echoRiseTimeoutUs + 50u);
 }
 
 TEST(echo_measurement_is_bounded_when_nothing_reflects) {
@@ -133,7 +133,7 @@ TEST(echo_measurement_survives_the_micros_wraparound) {
   FakeEcho dead(0xFFFFFFFFUL - 1000);
   dead.riseAtUs = FakeEcho::NEVER;
   CHECK_EQ(EchoReading::measure(dead, cfg).status, ECHO_NO_RESPONSE);
-  CHECK(dead.elapsedSinceTrigger() <= cfg.echoRiseTimeoutUs + 50);
+  CHECK(dead.elapsedSinceTrigger() <= (uint32_t)cfg.echoRiseTimeoutUs + 50u);
 }
 
 TEST(safety_starts_blocked_and_confirms_a_clear_path) {
