@@ -1,15 +1,10 @@
 import { test, expect } from '@playwright/test'
+import { watchErrors, openApp, freeze, advance, runUntil, waitFrames } from './support/sim.js'
 
-function watchErrors(page) {
-  const errors = []
-  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()) })
-  page.on('pageerror', (err) => errors.push(err.message))
-  return errors
-}
-
+/** Opens the app once the ultrasonic reports CLEAR, then hands the simulation clock to the test. */
 async function ready(page) {
-  await page.goto('/')
-  await page.waitForFunction(() => window.__adr && window.__adr.safety.state === 'CLEAR')
+  await openApp(page, { condition: (app) => app.safety.state === 'CLEAR' })
+  await freeze(page)
 }
 
 const state = (page) => page.evaluate(() => {
@@ -26,6 +21,8 @@ const state = (page) => page.evaluate(() => {
   }
 })
 
+const isMoving = (app) => app.robot.isMoving
+
 test('shows a live ultrasonic reading from the scene geometry', async ({ page }) => {
   const errors = watchErrors(page)
   await ready(page)
@@ -33,9 +30,9 @@ test('shows a live ultrasonic reading from the scene geometry', async ({ page })
   await expect(page.locator('[data-bind="sensorValidity"]')).toHaveText('VALID')
   await expect(page.locator('[data-bind="estopLatch"]')).toHaveText('released')
   await page.keyboard.press('KeyB') // test box 45 cm ahead of the sensor
-  // Wait for the next 60 ms measurement to see the new box (the cart ~2 m away may echo first)
-  await page.waitForFunction(() => window.__adr.safety.latest?.hitId?.startsWith('obstacle-'))
-  await page.waitForTimeout(150) // let the 10 Hz dashboard refresh
+  // The next 60 ms measurement sees the new box (the cart ~2 m away may echo first)
+  const seen = await runUntil(page, (app) => Boolean(app.safety.latest?.hitId?.startsWith('obstacle-')), { maxSeconds: 0.5 })
+  expect(seen.met).toBe(true)
   const s = await state(page)
   expect(s.reading.cm).toBeCloseTo(45, 0)
   await expect(page.locator('[data-bind="ultraDistance"]')).toHaveText(`${s.reading.cm.toFixed(1)} cm`)
@@ -48,19 +45,20 @@ test('autonomous robot stops for an obstacle, stays stopped, and resumes when it
   await ready(page)
   await page.keyboard.press('KeyB')
   await page.getByRole('button', { name: 'Start line following' }).click()
-  await page.waitForFunction(() => window.__adr.line.follower.status === 'OBSTACLE_WAIT' && !window.__adr.robot.isMoving, null, { timeout: 15000 })
+  const stop = await runUntil(page, (app) => app.line.follower.status === 'OBSTACLE_WAIT' && !app.robot.isMoving, { maxSeconds: 15 })
+  expect(stop.met).toBe(true)
   await expect(page.locator('[data-bind="safetyState"]')).toHaveText('OBSTACLE_STOP')
   await expect(page.locator('[data-bind="followerStatus"]')).toHaveText('OBSTACLE_WAIT')
   await expect(page.locator('#app')).toHaveClass(/app--obstacle/)
   const stopped = await state(page)
   expect(stopped.reading.cm).toBeLessThanOrEqual(15)
   expect(stopped.cmds).toEqual([0, 0])
-  await page.waitForTimeout(1500)
+  await advance(page, 1.5)
   expect((await state(page)).pose).toEqual(stopped.pose)
   await page.screenshot({ path: 'test-results/phase3-obstacle-stop.png' })
 
   await page.getByRole('button', { name: 'Remove placed' }).click()
-  await page.waitForFunction(() => window.__adr.robot.isMoving, null, { timeout: 5000 })
+  expect((await runUntil(page, isMoving, { maxSeconds: 5 })).met).toBe(true)
   await expect(page.locator('[data-bind="followerStatus"]')).toHaveText('FOLLOWING')
   expect(errors).toEqual([])
 })
@@ -70,8 +68,8 @@ test('manual driving cannot bypass the obstacle stop', async ({ page }) => {
   await page.keyboard.press('KeyB')
   await page.locator('#viewport canvas').click({ position: { x: 5, y: 5 } })
   await page.keyboard.down('KeyW')
-  await page.waitForTimeout(4000)
-  const s = await state(page)
+  await advance(page, 4)
+  const s = await state(page) // read while W is still held
   await page.keyboard.up('KeyW')
   expect(s.safety).toBe('OBSTACLE_STOP')
   expect(s.moving).toBe(false)
@@ -83,7 +81,7 @@ test('emergency stop latches, blocks every input, and reset restarts nothing', a
   const errors = watchErrors(page)
   await ready(page)
   await page.getByRole('button', { name: 'Start line following' }).click()
-  await page.waitForFunction(() => window.__adr.robot.isMoving)
+  expect((await runUntil(page, isMoving, { maxSeconds: 5 })).met).toBe(true)
   await page.getByRole('button', { name: 'EMERGENCY STOP' }).click()
 
   await expect(page.locator('[data-bind="estopBanner"]')).toBeVisible()
@@ -94,16 +92,17 @@ test('emergency stop latches, blocks every input, and reset restarts nothing', a
   expect(s.cmds).toEqual([0, 0])
   expect(s.mode).toBe('MANUAL')
   expect(s.follower).toBe('DISABLED')
-  await page.waitForTimeout(600)
+  await advance(page, 0.6)
+  await waitFrames(page, 2)
   await page.screenshot({ path: 'test-results/phase3-estop.png' })
 
   // Drive keys, line following and a mode switch cannot bypass the latch
   const before = (await state(page)).pose
   await page.keyboard.down('KeyW')
-  await page.waitForTimeout(800)
+  await advance(page, 0.8)
   await page.keyboard.up('KeyW')
   await page.keyboard.press('KeyL')
-  await page.waitForTimeout(300)
+  await advance(page, 0.3)
   s = await state(page)
   expect(s.pose).toEqual(before)
   expect(s.latched).toBe(true)
@@ -118,22 +117,23 @@ test('emergency stop latches, blocks every input, and reset restarts nothing', a
   await page.getByRole('button', { name: 'Reset E-stop…' }).click()
   await expect(page.locator('[data-bind="estopLatch"]')).toHaveText('released')
   await expect(page.locator('[data-bind="estopBanner"]')).toBeHidden()
-  await page.waitForTimeout(800)
+  await advance(page, 0.8)
   s = await state(page)
   expect(s.pose).toEqual(before) // reset restarted nothing
   expect(s.cmds).toEqual([0, 0])
 
   // A new drive command moves the robot again
   await page.keyboard.down('KeyW')
-  await page.waitForFunction(() => window.__adr.robot.isMoving, null, { timeout: 3000 })
+  const moved = await runUntil(page, isMoving, { maxSeconds: 3 })
   await page.keyboard.up('KeyW')
+  expect(moved.met).toBe(true)
   expect(errors).toEqual([])
 })
 
 test('Esc triggers the emergency stop; Space is an ordinary, non-latched stop', async ({ page }) => {
   await ready(page)
   await page.keyboard.press('KeyL')
-  await page.waitForFunction(() => window.__adr.robot.isMoving)
+  expect((await runUntil(page, isMoving, { maxSeconds: 5 })).met).toBe(true)
   await page.keyboard.press('Space')
   let s = await state(page)
   expect(s.latched).toBe(false)
