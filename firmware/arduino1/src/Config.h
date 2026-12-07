@@ -124,6 +124,7 @@ struct RobotConfig {
   uint32_t linkBaud = 9600;
   uint16_t dataIntervalMs = 250;      // D: frames
   uint16_t heartbeatMs = 500;         // H frames
+  uint16_t stateRefreshMs = 2000;     // repeat S:<STATE> so a late / reconnected Arduino 2 learns it (0 = off)
   uint8_t linkBytesPerLoop = 2;       // SoftwareSerial TX blocks ≈ 1 ms/byte at 9600 baud
 };
 

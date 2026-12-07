@@ -343,6 +343,7 @@ class RobotController {
     for (uint8_t i = 0; i < events_.count; ++i) telemetry_.sendEvent(events_.items[i]);
     if (mission_.takeChanged()) telemetry_.sendState(mission_.state());
     telemetry_.schedule(nowMs, line_.raw(LineSensor::LEFT), line_.raw(LineSensor::RIGHT), distanceCm());
+    telemetry_.refreshState(nowMs, mission_.state());
   }
 
   uint8_t ledPattern() const {
