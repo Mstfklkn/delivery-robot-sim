@@ -237,3 +237,35 @@ describe('package commands (Phase 5)', () => {
     expect(w.packages.registry.get('PKG-1').state).toBe('AVAILABLE')
   })
 })
+
+describe('Arduino link commands (Phase 7)', () => {
+  it('press D4, cut and restore the link, toggle noise and stall Arduino 2 — all in simulation time', () => {
+    const { w, commands, run } = setup()
+    expect(w.telemetry.snapshot.screenName).toBe('Main')
+    commands.lcdButton()
+    run(0.4)
+    expect(w.telemetry.snapshot.screenName).toBe('Sensors')
+
+    commands.toggleLink()
+    expect(w.telemetry.connected).toBe(false)
+    expect(w.logger.entries.some((e) => /Arduino link cut/.test(e.message))).toBe(true)
+    run(2)
+    expect(w.telemetry.snapshot.link).toBe('LOST')
+    commands.toggleLink()
+    expect(w.telemetry.connected).toBe(true)
+    run(1)
+    expect(w.telemetry.snapshot.link).toBe('OK')
+
+    commands.toggleLinkNoise()
+    expect(w.telemetry.snapshot.wire.noise).toBe(true)
+    commands.toggleLinkNoise()
+    expect(w.telemetry.snapshot.wire.noise).toBe(false)
+
+    commands.stallArduino2()
+    run(0.1)
+    expect(w.telemetry.snapshot.stalled).toBe(true)
+    run(2.5)
+    expect(w.telemetry.snapshot.stalled).toBe(false)
+    expect(w.telemetry.snapshot.overflows).toBeGreaterThanOrEqual(1)
+  })
+})

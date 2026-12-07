@@ -14,9 +14,15 @@ shows it on a 16×2 LCD. It is an independent display unit:
 > * **Static checks:** 9 Vitest checks on the sources and the bundle.
 > * **Uno compile:** the exact Tinkercad file compiles for the ATmega328P with the repository's
 >   avr-gcc build and with `arduino-cli compile` (§ 7).
+> * **Golden replay:** 7 scenarios are run through the compiled firmware (C++) and through the
+>   browser port (JavaScript). Both transcripts must equal the committed `*.golden` files: every
+>   LCD frame, character count, counter and pumped byte (§ 11).
+> * **Browser simulation:** the same Arduino 1 → Arduino 2 chain runs in the simulator and is
+>   shown as an LCD panel (§ 10). It is tested by unit, integration and Playwright E2E tests.
 > * **NOT done:** it has **not** been run in Tinkercad, and **not** on hardware. No Tinkercad
 >   access was available. The LCD itself, the contrast, the button, the real SoftwareSerial
->   timing and the two-board link are unverified. Follow § 8 to run it.
+>   timing and the two-board link are unverified. The browser simulation is a model of the
+>   firmware, not evidence that the circuit works. Follow § 8 to run it.
 
 ## 1. Architecture
 
@@ -284,3 +290,195 @@ Record the results (pass/fail, and the Tinkercad compile output) in the Phase 7 
 * **The on-board LED (D13)** flickers with LCD writes, because LCD D7 shares the pin.
 * **Gripper jitter.** Arduino 1's servo may jitter slightly while telemetry is sent; this is a
   SoftwareSerial TX limitation (§ 6).
+* **The browser robot is not driven by the firmware.** The simulator's own controllers
+  (Phases 2–5) drive the robot; the firmware's C++ control code does not run in the browser.
+  Only the telemetry and display path (§ 10) is the firmware's logic. § 10.3 lists where the
+  simulator's parameters differ from `Config.h`.
+* **Simulated events are observations.** The simulator raises an event when it sees the
+  matching change (§ 10.2), not from the firmware module that raises it on the robot. For
+  example, `E:JUNCTION` is sent when the route step advances, not when a black bar is detected.
+* **Events the simulator never sends:** `START_REFUSED`, `LINE_END`, `JUNCTION_MISSED`,
+  `ROUTE_MISMATCH`, `TURN_FAILED`, `GRIP_EMPTY`, `HANDLING_TIMEOUT`, `LEG_TIMEOUT`,
+  `MISSION_TIMEOUT`, `GRIPPER_LOCKED`, `ROUTE_INVALID`, `SENSOR_UNCALIBRATED`, `CALIBRATING`,
+  `CALIBRATED`, `CALIBRATION_FAILED`. They come from firmware checks the simulator does not
+  model, or that it models differently (calibration, route validation, leg timeouts, the grip
+  sensor, start refusal). Arduino 2 handles all of them (golden replay and host tests).
+  `tests/unit/telemetryParity.test.js` checks this list against the code.
+  `TLM_OVERFLOW` is sent by the simulated Arduino 1 telemetry queue itself, as on the board.
+* **Duplicate failure events.** On the board, some failures are reported twice: once by the
+  module and once by `failMission`. Examples are `E:LINE_FAILED` and `E:PICKUP_FAILED`, which
+  `GRIP_EMPTY` may precede. The simulator sends each failure once.
+* **Driving outside a mission.** The simulator can drive without a delivery mission: line
+  following with **L**, *navigate to station*, or a Phase 4 station tour. The firmware cannot.
+  The simulated Arduino 1 then reports `S:IDLE`, with safety events and `D:` values only, and
+  no line or route events.
+* **Arduino 1's sending rate.** The firmware writes 2 bytes per loop pass, so its real rate
+  depends on how fast `loop()` runs. The simulation sends at the full wire rate (960 B/s) and
+  never faster. A clean mission uses about 80 B/s, so neither rate is a limit.
+* **Wire noise is a model.** One random bit per corrupted byte, on about 3 % of bytes. Real
+  noise (bursts, framing errors) can look different.
+
+## 10. Browser simulation integration
+
+The browser simulation runs the same telemetry chain as the two boards, in simulated time. The
+dashboard shows Arduino 2's LCD as a panel (**Arduino 2 · LCD**).
+
+### 10.1 Architecture
+
+```
+ Simulation step (fixed 1/120 s), hooks in priority order:
+   WORLD 0 → SAFETY 10 → AUTONOMY 20 → PACKAGES 25 → MANUAL 30 → TELEMETRY 40 → Robot.update
+
+ TelemetryLinkSystem (src/telemetry/TelemetryLinkSystem.js), the TELEMETRY hook:
+   every 20 ms   TelemetryBridge.report()  ── observes safety, line, navigation, mission
+                     │  (the calls RobotController::begin/report makes on Telemetry)
+                     ▼
+                 Arduino1Telemetry  (port of Telemetry.h: 128 B ring, 48 B priority room)
+                     │  pump(bytes the wire can take now)
+                     ▼
+                 SerialLink  (9600 baud = 1.04 ms/byte, never earlier than written,
+                     │        63 B RX buffer, overflow flag, cut, seeded bit-flip noise)
+                     ▼
+   every step    Arduino 2 loop pass (order of arduino2.ino):
+                   read ≤ 64 buffered bytes → overflow? → update(now, D4)
+                 Arduino2Display = LineAssembler + FrameParser + TelemetryModel
+                                   + ScreenButton + renderScreen + LCD diff
+                     │
+                     ▼  frozen snapshot
+                 createTelemetrySnapshot → Dashboard.updateArduinoLink → LCD panel
+```
+
+**Rules:**
+* `src/telemetry/` has no DOM and no Three.js. It runs headless in Vitest.
+* Both Arduinos use the simulation clock: `millis()` is the whole number of simulated
+  milliseconds. Pausing the simulation pauses them. The same inputs always give the same LCD.
+* The hook runs after every controller, so the telemetry reports the state that step produced.
+* The panel controls act in simulated time. **D4 · next screen** holds the button for 80 ms
+  (above the 30 ms debounce), and clicks are queued. **Cut link / Restore link** removes or
+  restores the A3 → D2 wire. **Noise on/off** flips one bit in about 3 % of bytes, with a fixed
+  seed. **Stall A2 2 s** skips Arduino 2's loop so that its receive buffer overflows.
+
+| Module (`src/telemetry/`) | Port of |
+|---|---|
+| `protocol.js`, `config.js` | `FwCommon.h`, `RxCommon.h`, `Config.h`, `RxConfig.h` (tables and constants) |
+| `Arduino1Telemetry.js` | `arduino1/src/Telemetry.h` |
+| `TelemetryBridge.js` | `RobotController::begin` / `report` (what is sent, and in which order) |
+| `SerialLink.js` | SoftwareSerial wire and receive buffer (model) |
+| `FrameParser.js` | `arduino2/src/FrameParser.h` |
+| `TelemetryModel.js` | `arduino2/src/TelemetryModel.h` |
+| `LcdScreens.js` | `arduino2/src/Screens.h` (screens and `LcdShadow`) |
+| `Arduino2Display.js` | `arduino2/src/TelemetryDisplay.h` |
+| `TelemetryLinkSystem.js` | `arduino2.ino` loop and the board-to-board wiring |
+
+### 10.2 Firmware-to-simulation mapping
+
+| Firmware behaviour | In the simulation |
+|---|---|
+| Mission states (11) | `DeliveryMissionManager` uses the same 11 names. The LCD shows the firmware labels |
+| Motor direction and speed | Simulated L293D motors (Phase 1), same PWM limits as `Config.h` (§ 10.3) |
+| Line following | Simulated LDRs and follower (Phase 2). `D:` carries the raw LDR values, clamped to 0..1023 |
+| Ultrasonic distance | Simulated HC-SR04 (Phase 3). `D:` is the median of the last three valid readings (`filteredMm()`), `-1` no echo, `-2` fault or no reading yet |
+| Obstacle stop / resume | `ObstacleSafety` states → `E:OBSTACLE`, `E:CLEAR`, `E:SENSOR_FAULT`, `E:SENSOR_OK` |
+| E-stop | latch / reset → `E:ESTOP`, `E:ESTOP_RESET` |
+| Line loss | follower `SEARCHING` / `FOLLOWING` / `FAILED` → `E:LINE_LOST`, `E:LINE_FOUND`, `E:LINE_FAILED` |
+| Junctions and markers | route step advanced → `E:JUNCTION`; station marker → `E:MARKER` |
+| Servo, pickup and delivery | Phase 5 gripper and mission. `PACKAGE_SECURED` → `E:GRIP_UNVERIFIED`, `DELIVERY_CONFIRMED` → `E:RELEASE_UNVERIFIED` (no grip sensor, as in the firmware default) |
+| Failures | `FAILED` during pickup / delivery → `E:PICKUP_FAILED` / `E:RELEASE_FAILED` |
+| Operator stop / E-stop | `ABORTED` by the operator → `E:OPERATOR_STOP`. By the E-stop → `E:ESTOP` only, then `S:ABORTED` (`onEstop()` adds no event) |
+| Boot | `E:BOOT`, `S:IDLE` |
+| Periodic telemetry | `D:` every 250 ms, `H` every 500 ms, `S:` repeat every 2 s, measured as in `Telemetry::schedule` |
+| Several changes in one control step | every event is sent, then only the final state (`takeChanged`), as on Arduino 1 |
+| Arduino 2 parser, timeout, NO LINK, recovery, 5 screens, D4 | Ported firmware logic, checked by the golden replay (§ 11) |
+
+**What the golden replay does and does not cover.** It checks two parts against the compiled
+firmware:
+* the Arduino 1 telemetry queue (`Arduino1Telemetry`);
+* the whole Arduino 2 receiver (parser, model, screens, button, LCD diff).
+
+Two parts are simulator-side models and are checked by unit and integration tests only:
+* **`TelemetryBridge`**, which decides which events and states are sent by watching the
+  simulator;
+* **`SerialLink`**, the wire timing.
+
+### 10.3 Parameters: same and different
+
+`tests/unit/telemetryParity.test.js` reads the firmware headers. It fails if a shared value
+drifts, or if a documented difference changes.
+
+**Same value in the simulator and in `Config.h`:**
+* Obstacle detection:
+  * stop distance 15 cm and resume distance 20 cm;
+  * range 200 cm and blind zone 2 cm;
+  * ultrasonic period 60 ms;
+  * 3 clear readings to resume, 2 failed readings to fault.
+* Line following:
+  * control and LDR period 20 ms;
+  * base PWM 150, search PWM 100;
+  * line loss after 300 ms.
+* Navigation: junction turn PWM 110, station marker dwell 600 ms.
+* Gripper and handling: gripper 25° open and 90° closed, pickup creep PWM 90, hand-off pause
+  500 ms.
+* LDR readings: white 920, black 90.
+* Telemetry: every table, period, buffer size and range.
+
+**Deliberately different** (simulator defaults kept; changing them would change the tuned
+Phase 2–5 behaviour):
+
+| Parameter | Simulator | Firmware | Why |
+|---|---|---|---|
+| Line search timeout | 5000 ms | 4000 ms | Simulator tuned for its track geometry |
+| Servo speed | 150 °/s | 90 °/s | Simulated SG90 model; the firmware ramps slower, which is gentler on the real servo |
+| Pickup retries | 2 | 1 | Simulator demonstrates the retry path |
+| Package handling timeout | 15000 ms | 8000 ms | Simulated gripper phases are longer |
+| PID kp / kd | 260 / 12 | 160 / 8 | Different error scale (simulator: metres of offset; firmware: normalised LDR difference) |
+
+So the times *inside* a pickup or a line search can differ from the robot. The **mission state
+sequence and the event types** are the same. Within one control step, events go out in the
+firmware's category order:
+1. safety;
+2. the operator's start and stop;
+3. line and route;
+4. package.
+
+The differences in which events are sent are listed in § 9.
+
+## 11. Tests
+
+| Command | What it runs |
+|---|---|
+| `npm test` | Vitest (all JS tests), then both C++ host suites and the golden replay |
+| `npm run test:js` | Vitest only |
+| `npm run test:firmware` | C++ host suites (Arduino 1, Arduino 2 + link) and the golden replay |
+| `node firmware/tools/host-tests.mjs --update-golden` | Rewrite `firmware/test_replay/scenarios/*.golden` from the **firmware** (review the diff) |
+| `npm run test:coverage` | Vitest with coverage |
+| `npm run test:e2e` | Playwright, including `tests/e2e/phase7.spec.js` |
+| `npm run validate` | All of the above, plus `firmware:check`, `firmware:compile` and `build` |
+
+**Golden replay.** `firmware/test_replay/replay_main.cpp` runs a scenario script (`*.scn`)
+through the real `Telemetry.h` and `TelemetryDisplay.h`. `tests/support/telemetryReplay.js`
+runs the same script through the JavaScript port. Both transcripts must equal the committed
+`*.golden` file. The 7 scenarios cover:
+1. every screen;
+2. parser errors, including `0x7E` / `0x7F` and over-long lines;
+3. link loss and the age formatting (9.9 s, 10 s, 999 s, `>999s`);
+4. mission progress;
+5. Arduino 1 queueing and overflow;
+6. seeded random frames;
+7. button debounce.
+
+If the firmware changes, update the goldens from the firmware, then make the JavaScript port
+match them.
+
+**Simulation tests:**
+* `tests/unit/telemetryParity.test.js`: tables, timing and parameters against the firmware
+  headers.
+* `tests/unit/serialLink.test.js`: wire rate, buffer, overflow, cut and noise determinism.
+* `tests/unit/telemetryBridge.test.js`: boot order, schedule and the event mapping (§ 10.2).
+* `tests/integration/telemetryLink.test.js`, in the real `createWorld` pipeline:
+  * a full delivery shown on the LCD, kept in sync with the mission, with no lost frame;
+  * NO LINK in 1.0–1.75 s after a cut, then recovery;
+  * noise never shows an out-of-range value;
+  * a stall gives an overflow, then resynchronisation;
+  * the D4 screens and the safety events;
+  * a bit-identical repeat run.
+* `tests/e2e/phase7.spec.js`: the LCD panel in the browser (state, D4, cut and restore).

@@ -6,11 +6,15 @@
  *   begin:   E:BOOT, S:<state>, (E:ESTOP_UNAVAILABLE when no E-stop is installed)
  *   report:  the control step's events → S:<state> if it changed → D:/H schedule → S: repeat
  *
+ * Event order within one control step follows RobotController::tick: safety (E-stop, HC-SR04),
+ * then the operator's start / stop, then line and route events, then package events.
+ *
  * Event mapping (simulator observation → firmware event, as the firmware raises them):
  *   E-stop latched / released                        ESTOP / ESTOP_RESET            (EmergencyStop.h)
  *   obstacle layer → OBSTACLE_STOP / SENSOR_FAULT     OBSTACLE / SENSOR_FAULT        (ObstacleSafety.h)
  *   obstacle layer → CLEAR (from a fault: SENSOR_OK)  CLEAR / SENSOR_OK
  *   line follower FOLLOWING → SEARCHING               LINE_LOST                      (LineFollower.h)
+ *     (line and route events only while a mission is active: the firmware drives only then)
  *   line follower SEARCHING → FOLLOWING / → FAILED    LINE_FOUND / LINE_FAILED
  *   station marker confirmed                          MARKER                         (JunctionDetector.h)
  *   route node passed (navigation step advanced)      JUNCTION
@@ -18,13 +22,17 @@
  *   → PACKAGE_SECURED                                 GRIP_UNVERIFIED (GRIP_VERIFIED with a grip sensor)
  *   → DELIVERY_CONFIRMED                              RELEASE_UNVERIFIED (…_VERIFIED with a grip sensor)
  *   PICKUP / DELIVERY_IN_PROGRESS → FAILED            PICKUP_FAILED / RELEASE_FAILED (PackageHandler.h)
- *   → ABORTED                                         OPERATOR_STOP
- * D: carries the raw LDR readings and the HC-SR04 distance with the firmware's codes
- * (-1 no echo within range, -2 no valid reading / sensor fault).
+ *   → ABORTED by the operator                         OPERATOR_STOP                  (requestStop)
+ *   → ABORTED by the E-stop                           none: E:ESTOP, then S:ABORTED  (onEstop)
+ * D: carries the raw LDR readings and the HC-SR04 distance like RobotController::distanceCm():
+ * the median of the last three valid readings, -1 no echo within range, -2 no valid reading /
+ * sensor fault.
  */
 import { STATE, EVENT, DISTANCE } from './protocol.js'
 
 const ADC_MAX = 1023
+const FILTER_SIZE = 3
+const IDLE_STATES = new Set([STATE.IDLE, STATE.COMPLETED, STATE.FAILED, STATE.ABORTED])
 
 const clampAdc = (v) => Math.max(0, Math.min(ADC_MAX, Math.round(v ?? 0)))
 
@@ -34,14 +42,26 @@ function missionState(navigation) {
   return index ?? STATE.IDLE
 }
 
-/** RobotController::distanceCm() on the simulated HC-SR04. */
-export function distanceCode(safety) {
+/** ObstacleSafety::filteredMm(): median of the last three valid distances (mm), 0 if none. */
+export function medianMm(history) {
+  if (history.length === 0) return 0
+  if (history.length < FILTER_SIZE) return history.at(-1)
+  return [...history].sort((a, b) => a - b)[1]
+}
+
+/**
+ * RobotController::distanceCm() on the simulated HC-SR04.
+ * @param {object|null} safety  the simulator's SafetySystem
+ * @param {number|null} filteredMm  medianMm() of the valid readings; null: the latest reading alone
+ */
+export function distanceCode(safety, filteredMm = null) {
   if (!safety || safety.obstacle.state === 'SENSOR_FAULT') return DISTANCE.FAULT
   const reading = safety.latest
-  if (!reading) return DISTANCE.FAULT
+  if (!reading) return DISTANCE.FAULT // firmware: lastStatus starts as ECHO_NO_RESPONSE
   if (reading.status === 'NO_ECHO') return DISTANCE.NO_ECHO
   if (reading.status !== 'VALID' || reading.distanceCm === null) return DISTANCE.FAULT
-  return Math.floor(reading.distanceCm)
+  const mm = filteredMm ?? Math.floor(reading.distanceCm * 10)
+  return Math.floor(mm / 10)
 }
 
 function observe({ safety, line, navigation }) {
@@ -90,15 +110,24 @@ function newTransitions(before, now) {
   return at >= 0 ? now.history.slice(at + 1) : now.history
 }
 
-function missionEvents(transitions, gripSensorInstalled) {
+/** The operator's start / stop (RobotController::sense → requestStart / requestStop). */
+function operatorEvents(transitions, estop) {
+  return transitions.flatMap(({ from, to }) => {
+    if (from === 'IDLE' && to !== 'IDLE') return [EVENT.START]
+    // onEstop() ends the mission with EV_NONE: the E-stop itself is the reported cause
+    if (to === 'ABORTED' && !estop) return [EVENT.OPERATOR_STOP]
+    return []
+  })
+}
+
+/** Grip / release reports and package failures (PackageHandler). */
+function packageEvents(transitions, gripSensorInstalled) {
   return transitions.flatMap(({ from, to }) => {
     const events = []
-    if (from === 'IDLE' && to !== 'IDLE') events.push(EVENT.START)
     if (to === 'PACKAGE_SECURED') events.push(gripSensorInstalled ? EVENT.GRIP_VERIFIED : EVENT.GRIP_UNVERIFIED)
     if (to === 'DELIVERY_CONFIRMED') events.push(gripSensorInstalled ? EVENT.RELEASE_VERIFIED : EVENT.RELEASE_UNVERIFIED)
     if (to === 'FAILED' && from === 'PICKUP_IN_PROGRESS') events.push(EVENT.PICKUP_FAILED)
     if (to === 'FAILED' && from === 'DELIVERY_IN_PROGRESS') events.push(EVENT.RELEASE_FAILED)
-    if (to === 'ABORTED') events.push(EVENT.OPERATOR_STOP)
     return events
   })
 }
@@ -117,6 +146,8 @@ export class TelemetryBridge {
     this.estopInstalled = estopInstalled
     this.gripSensorInstalled = gripSensorInstalled
     this.last = null
+    this.distanceHistory = Object.freeze([]) // valid HC-SR04 distances in mm, newest last
+    this.lastReading = null
     this.sentState = STATE.IDLE
     this.lastEvents = Object.freeze([])
   }
@@ -135,10 +166,13 @@ export class TelemetryBridge {
   report(nowMs) {
     if (!this.last) this.begin(nowMs)
     const now = observe(this.sources)
+    const transitions = newTransitions(this.last, now)
+    const driving = !IDLE_STATES.has(this.last.state) || !IDLE_STATES.has(now.state)
     const events = [
       ...safetyEvents(this.last, now),
-      ...lineEvents(this.last, now),
-      ...missionEvents(newTransitions(this.last, now), this.gripSensorInstalled),
+      ...operatorEvents(transitions, now.estop),
+      ...(driving ? lineEvents(this.last, now) : []),
+      ...packageEvents(transitions, this.gripSensorInstalled),
     ]
     events.forEach((e) => this.telemetry.sendEvent(e))
     if (now.state !== this.sentState) {
@@ -146,10 +180,21 @@ export class TelemetryBridge {
       this.sentState = now.state
     }
     const reading = this.sources.line?.latest
-    this.telemetry.schedule(nowMs, clampAdc(reading?.left?.raw), clampAdc(reading?.right?.raw), distanceCode(this.sources.safety))
+    const distance = distanceCode(this.sources.safety, this.filteredMm())
+    this.telemetry.schedule(nowMs, clampAdc(reading?.left?.raw), clampAdc(reading?.right?.raw), distance)
     this.telemetry.refreshState(nowMs, now.state)
     this.last = now
     this.lastEvents = Object.freeze(events)
     return this.lastEvents
+  }
+
+  /** Feeds each new valid HC-SR04 reading into the median filter, like ObstacleSafety::remember. */
+  filteredMm() {
+    const reading = this.sources.safety?.latest ?? null
+    if (reading && reading !== this.lastReading && reading.status === 'VALID' && Number.isFinite(reading.distanceCm)) {
+      this.distanceHistory = Object.freeze([...this.distanceHistory, Math.floor(reading.distanceCm * 10)].slice(-FILTER_SIZE))
+    }
+    this.lastReading = reading
+    return this.distanceHistory.length > 0 ? medianMm(this.distanceHistory) : null
   }
 }

@@ -243,3 +243,46 @@ describe('safety events reach the Events screen', () => {
     expect(lcd(w)[1]).toBe('DIST FAULT      ')
   })
 })
+
+describe('review fixes: firmware-consistent reporting', () => {
+  it('an E-stop during a delivery shows E-STOP (not OPERATOR STOP) and ABORTED, like onEstop()', () => {
+    const w = world()
+    run(w, 0.5)
+    w.navigation.startMission()
+    run(w, 3)
+    const sent = []
+    w.safety.emergencyStop('test')
+    run(w, 0.5, (t) => {
+      sent.push(...t.arduino1.lastEvents)
+      return false
+    })
+    expect(w.navigation.mission.state).toBe('ABORTED')
+    expect(sent).toContain('ESTOP')
+    expect(sent).not.toContain('OPERATOR_STOP')
+    expect(w.telemetry.snapshot.state).toBe('ABORTED')
+    expect(w.telemetry.snapshot.lastEvent).toBe('ESTOP')
+  })
+
+  it('a D4 press in progress when Arduino 2 stalls still counts after the stall', () => {
+    const w = world(line)
+    run(w, 1)
+    w.telemetry.pressButton()
+    run(w, 0.02) // the press has started (held 80 ms)
+    w.telemetry.stallArduino2(500)
+    run(w, 1)
+    expect(w.telemetry.snapshot.screenName).toBe('Sensors')
+  })
+
+  it('driving outside a mission (navigation only) reports no line or route events, state IDLE', () => {
+    const w = world()
+    run(w, 0.5)
+    const sent = []
+    w.navigation.navigateTo('delivery')
+    run(w, 15, (t) => {
+      sent.push(...t.arduino1.lastEvents)
+      return false
+    })
+    expect(w.telemetry.snapshot.state).toBe('IDLE')
+    expect(sent.filter((e) => ['LINE_LOST', 'LINE_FOUND', 'LINE_FAILED', 'JUNCTION', 'MARKER'].includes(e))).toEqual([])
+  })
+})

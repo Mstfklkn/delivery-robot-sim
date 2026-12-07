@@ -3,7 +3,7 @@
  * stand-in simulator objects so every transition can be set directly.
  */
 import { describe, it, expect } from 'vitest'
-import { TelemetryBridge, distanceCode } from '../../src/telemetry/TelemetryBridge.js'
+import { TelemetryBridge, distanceCode, medianMm } from '../../src/telemetry/TelemetryBridge.js'
 import { Arduino1Telemetry } from '../../src/telemetry/Arduino1Telemetry.js'
 
 function fakeSim() {
@@ -114,9 +114,49 @@ describe('TelemetryBridge: the simulated RobotController::begin / report', () =>
     expect(aborted.drain()).toBe('E:OPERATOR_STOP\nS:ABORTED\n')
   })
 
+  it('an E-stop during a mission sends E:ESTOP and S:ABORTED only, like onEstop()', () => {
+    const { sim, bridge, drain } = rig()
+    bridge.begin(0)
+    drain()
+    sim.transition('NAVIGATING_TO_PICKUP')
+    bridge.report(20)
+    drain()
+    sim.safety.estop.latched = true
+    sim.transition('ABORTED')
+    bridge.report(40)
+    expect(drain()).toBe('E:ESTOP\nS:ABORTED\n')
+  })
+
+  it('orders one step\'s events like RobotController::tick: safety, operator, line, package', () => {
+    const { sim, bridge, drain } = rig()
+    bridge.begin(0)
+    drain()
+    sim.safety.obstacle.state = 'OBSTACLE_STOP'
+    sim.line.markerEvents = 1
+    sim.transition('NAVIGATING_TO_PICKUP')
+    bridge.report(20)
+    expect(drain()).toBe('E:OBSTACLE\nE:START\nE:MARKER\nS:NAVIGATING_TO_PICKUP\n')
+  })
+
+  it('sends no line or route events while no mission is active (the firmware cannot drive then)', () => {
+    const { sim, bridge, drain } = rig()
+    bridge.begin(0)
+    drain()
+    sim.line.follower.status = 'FOLLOWING'
+    bridge.report(20)
+    sim.line.follower.status = 'SEARCHING'
+    sim.line.markerEvents = 1
+    bridge.report(40)
+    sim.safety.obstacle.state = 'OBSTACLE_STOP'
+    bridge.report(60)
+    expect(drain()).toBe('E:OBSTACLE\n') // safety events still go out
+  })
+
   it('maps the safety layers and the line follower like the firmware modules', () => {
     const { sim, bridge, drain } = rig()
     bridge.begin(0)
+    sim.transition('NAVIGATING_TO_PICKUP') // line and route events need an active mission
+    bridge.report(10)
     drain()
     const step = (ms, change) => {
       change()
@@ -148,6 +188,24 @@ describe('TelemetryBridge: the simulated RobotController::begin / report', () =>
     expect(distanceCode(safety('SENSOR_FAULT', { status: 'VALID', distanceCm: 50 }))).toBe(-2)
     expect(distanceCode(safety('INITIALIZING', null))).toBe(-2)
     expect(distanceCode(null)).toBe(-2)
+    expect(distanceCode(safety('CLEAR', { status: 'VALID', distanceCm: 34.9 }), 512)).toBe(51) // filtered value wins
+  })
+
+  it('reports the median of the last three valid distances, like ObstacleSafety::filteredMm()', () => {
+    expect(medianMm([])).toBe(0)
+    expect(medianMm([400])).toBe(400)
+    expect(medianMm([400, 300])).toBe(300)
+    expect(medianMm([400, 120, 300])).toBe(300)
+    const { sim, bridge, drain } = rig()
+    bridge.begin(0)
+    drain()
+    const readings = [40.2, 12.0, 39.9, 41.5] // a single short echo is filtered out
+    readings.forEach((cm, i) => {
+      sim.safety.latest = { status: 'VALID', distanceCm: cm }
+      bridge.report(60 * (i + 1))
+    })
+    bridge.report(300)
+    expect(drain()).toContain('D:812,95,39\n') // median of 12.0, 39.9, 41.5 → 39 cm
   })
 
   it('clamps the LDR readings to 0..1023 and sends 0 before the first sample', () => {

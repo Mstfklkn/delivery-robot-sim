@@ -474,9 +474,22 @@ move the robot.
 | D3 | SoftwareSerial TX (unused, leave open) | D10–D13 | LCD D4–D7 |
 | D4 | screen button to GND (new) | D0 / D1 | USB serial, 115200 (debug: `v` echo, `?` status) |
 
+**In the browser simulation**, the **Arduino 2 · LCD** panel shows what this LCD would display
+for the simulated robot. It is produced by a JavaScript port of the firmware's telemetry and
+display logic, running in simulated time. A golden replay checks Arduino 1's telemetry queue
+and Arduino 2's parser and LCD logic against the compiled firmware. The events come from
+watching the simulated robot, and the wire is a timing model. The panel has buttons for:
+* **D4**, the screen button;
+* **Cut / Restore link**;
+* **Noise**, which corrupts bytes on the wire;
+* **Stall A2**, which forces a receive-buffer overflow.
+
+The robot itself is still driven by the simulator's controllers, not by the firmware. This is
+not a hardware or Tinkercad result.
+
 Tinkercad: duplicate the circuit first, add the D4 button, and paste
 `firmware/dist/arduino2_tinkercad/arduino2_tinkercad.ino` into Arduino 2. Full documentation,
-the integration analysis and the manual test list are in
+the integration analysis, the firmware-to-simulation mapping and the manual test list are in
 [`docs/ARDUINO2_TELEMETRY.md`](docs/ARDUINO2_TELEMETRY.md).
 
 ## Physics model

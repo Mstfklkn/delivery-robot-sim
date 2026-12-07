@@ -1,7 +1,9 @@
 /**
  * The one-way SoftwareSerial wire Arduino 1 A3 (TX) → Arduino 2 D2 (RX), in simulation time.
  *
- * Bytes occupy BYTE_MS each on the wire (9600 baud, 8N1 ≈ 1.04 ms). On arrival they enter
+ * Bytes occupy BYTE_MS each on the wire (9600 baud, 8N1 ≈ 1.04 ms). A byte written at time t
+ * starts when the line is free (never before t) and arrives BYTE_MS later; the line's busy time
+ * carries over between calls, so a saturated link runs at exactly 960 bytes/s. On arrival they enter
  * Arduino 2's receive ring buffer (63 bytes); a byte that arrives while the buffer is full is
  * lost and sets the overflow flag, exactly like SoftwareSerial's _buffer_overflow.
  *
@@ -43,19 +45,22 @@ export class SerialLink {
     this.rx = [] // Arduino 2's receive buffer
     this.overflowFlag = false
     this.txFreeAt = nowMs // the TX line is busy until then
-    this.lastTxMs = nowMs
     this.stats = Object.freeze({ sent: 0, lost: 0, corrupted: 0, dropped: 0 })
   }
 
-  /** Bytes Arduino 1 can start transmitting by `nowMs` (wire time since the last call). */
-  slots(nowMs) {
-    const start = Math.max(this.txFreeAt, this.lastTxMs)
-    return Math.max(0, Math.floor((nowMs - start) / this.byteMs + EPSILON_MS))
+  /**
+   * Bytes Arduino 1 can write at `nowMs`: those that start on the wire before `nowMs + horizonMs`
+   * (when Arduino 1 next gets to write). The last one may end after it, so the line never idles
+   * between writes while bytes are queued.
+   */
+  slots(nowMs, horizonMs = 0) {
+    const start = Math.max(this.txFreeAt, nowMs)
+    return Math.max(0, Math.ceil((nowMs + horizonMs - start) / this.byteMs - EPSILON_MS))
   }
 
-  /** Arduino 1 writes `bytes` (at most slots(nowMs) of them): they arrive back to back. */
+  /** Arduino 1 writes `bytes` at `nowMs`: they cross the wire back to back. */
   transmit(bytes, nowMs) {
-    let t = Math.max(this.txFreeAt, this.lastTxMs)
+    let t = Math.max(this.txFreeAt, nowMs)
     let { sent, lost, corrupted } = this.stats
     const arriving = []
     for (const b of bytes) {
@@ -71,7 +76,6 @@ export class SerialLink {
     }
     this.inFlight = [...this.inFlight, ...arriving]
     this.txFreeAt = t
-    this.lastTxMs = nowMs
     this.stats = Object.freeze({ ...this.stats, sent, lost, corrupted })
   }
 

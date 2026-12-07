@@ -110,3 +110,15 @@ describe('createTelemetrySnapshot with the safety system (Phase 3)', () => {
     expect(createTelemetrySnapshot({ robot, sim: new Simulation({ robot }), mode: 'MANUAL' }).safety).toBeNull()
   })
 })
+
+describe('createTelemetrySnapshot with the Arduino link (Phase 7)', () => {
+  it('passes the simulated Arduino 2 view through, and null without it', async () => {
+    const { createWorld } = await import('../../src/simulation/World.js')
+    const w = createWorld()
+    for (let i = 0; i < 120; i += 1) w.sim.step()
+    const t = createTelemetrySnapshot({ robot: w.robot, sim: w.sim, mode: 'MANUAL', telemetry: w.telemetry })
+    expect(t.arduinoLink.lcd).toEqual(['IDLE            ', 'LINK OK         '])
+    expect(Object.isFrozen(t.arduinoLink)).toBe(true)
+    expect(createTelemetrySnapshot({ robot: w.robot, sim: w.sim, mode: 'MANUAL' }).arduinoLink).toBeNull()
+  })
+})

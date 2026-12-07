@@ -12,6 +12,7 @@ import { ROBOT_DIMENSIONS as D } from '../utils/Constants.js'
 
 const PLACED_DISTANCE = 0.45 // m between the sensor face and the near face of a placed box
 const PLACED_BOX = Object.freeze({ type: 'box', kind: 'test', label: 'Test box', length: 0.2, width: 0.25, height: 0.25 })
+const STALL_MS = 2000 // "Stall A2" button: Arduino 2 skips its loop this long
 const RESET_PROMPT = 'Reset the EMERGENCY STOP?\n\nThe robot will remain stopped until you give a new drive command.'
 
 /**
@@ -19,7 +20,7 @@ const RESET_PROMPT = 'Reset the EMERGENCY STOP?\n\nThe robot will remain stopped
  * @param {{keyboard, model, view, dashboard, confirm: (message: string) => boolean}} ui
  */
 export function createCommands(world, ui) {
-  const { robot, sim, logger, arbiter, line, safety, field, startPose, navigation, packages } = world
+  const { robot, sim, logger, arbiter, line, safety, field, startPose, navigation, packages, telemetry } = world
   const missionActive = () => Boolean(navigation.mission.isDeliveryActive)
   const gripperCommand = (action) => packages.manualGripper(action, { missionActive: missionActive() })
   const isAutonomous = () => arbiter.mode === CONTROL_SOURCES.AUTONOMOUS
@@ -108,6 +109,24 @@ export function createCommands(world, ui) {
       logger.info(CAT.SAFETY, `Service cart ${cart.visible ? 'removed' : 'returned'}`)
     },
     toggleFault: () => safety.setSensorFault(!safety.ultrasonic.fault),
+    // Phase 7: the simulated Arduino 2 and its link (reproducible faults, in simulation time)
+    lcdButton: () => telemetry?.pressButton(),
+    toggleLink: () => {
+      if (!telemetry) return
+      telemetry.setConnected(!telemetry.connected)
+      logger.warn(CAT.SYSTEM, telemetry.connected ? 'Arduino link restored (A3 → D2)' : 'Arduino link cut (A3 → D2): Arduino 2 shows NO LINK after 1.5 s')
+    },
+    toggleLinkNoise: () => {
+      if (!telemetry) return
+      const on = !telemetry.noise
+      telemetry.setNoise(on)
+      logger.info(CAT.SYSTEM, on ? 'Arduino link noise on (≈ 3 % of the bytes get one bit flipped)' : 'Arduino link noise off')
+    },
+    stallArduino2: () => {
+      if (!telemetry) return
+      telemetry.stallArduino2(STALL_MS)
+      logger.info(CAT.SYSTEM, `Arduino 2 stalled for ${STALL_MS / 1000} s: its 63-byte receive buffer will overflow`)
+    },
     navigate: () => {
       ui.keyboard.releaseAll()
       navigation.navigateTo(ui.dashboard.selectedDestination)

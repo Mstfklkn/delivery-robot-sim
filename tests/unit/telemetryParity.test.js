@@ -129,3 +129,18 @@ describe('documented simulator ↔ firmware differences (docs/ARDUINO2_TELEMETRY
     })
   }
 })
+
+describe('events the simulated Arduino 1 never sends are documented (docs § 9)', () => {
+  it('lists exactly the firmware events the bridge and the queue cannot produce', () => {
+    const src = (path) => readFileSync(new URL(`../../src/telemetry/${path}`, import.meta.url), 'utf8')
+    const sent = new Set([
+      ...[...src('TelemetryBridge.js').matchAll(/EVENT\.([A-Z_]+)/g)].map((m) => m[1]),
+      ...[...src('Arduino1Telemetry.js').matchAll(/EVENT\.([A-Z_]+)/g)].map((m) => m[1]),
+    ])
+    const never = EVENT_NAMES.filter((e) => e !== 'NONE' && !sent.has(e))
+    const doc = readFileSync(new URL('../../docs/ARDUINO2_TELEMETRY.md', import.meta.url), 'utf8')
+    const bullet = /\*\*Events the simulator never sends:\*\*([\s\S]*?)\. They come/.exec(doc)[1]
+    const documented = [...bullet.matchAll(/`([A-Z_]+)`/g)].map((m) => m[1])
+    expect(documented).toEqual(never)
+  })
+})

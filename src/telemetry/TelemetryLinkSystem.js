@@ -53,7 +53,9 @@ export class TelemetryLinkSystem {
       // Fixed-rate control period (average 20 ms at any physics rate); a stall never bunches ticks
       this.nextControlMs = Math.max(this.nextControlMs + ARDUINO1_TELEMETRY.controlPeriodMs, now)
     }
-    this.wire.transmit(this.arduino1.pump(this.wire.slots(now)), now)
+    // Arduino 1 writes what the wire carries until the next step (SoftwareSerial TX blocks per byte)
+    const nextMs = toMillis(simTime + dt)
+    this.wire.transmit(this.arduino1.pump(this.wire.slots(now, nextMs - now)), now)
     this.wire.deliver(now)
     if (now >= this.stallUntilMs) this.arduino2Pass(now)
   }
@@ -107,9 +109,17 @@ export class TelemetryLinkSystem {
     this.wire.noise = Boolean(on)
   }
 
+  get noise() {
+    return this.wire.noise
+  }
+
   /** Arduino 2 runs no loop pass for `ms` (its receive buffer fills and overflows). */
   stallArduino2(ms) {
-    this.stallUntilMs = this.nowMs + Math.max(0, ms)
+    const pause = Math.max(0, ms)
+    this.stallUntilMs = this.nowMs + pause
+    // A D4 press in progress is held through the stall, so the debouncer still sees it
+    const { downUntil, upUntil } = this.press
+    if (this.nowMs < upUntil) this.press = Object.freeze({ ...this.press, downUntil: downUntil + pause, upUntil: upUntil + pause })
   }
 
   /** Immutable view for the dashboard and the tests. */
