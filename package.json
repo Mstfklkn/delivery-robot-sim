@@ -11,7 +11,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:firmware": "node firmware/tools/host-tests.mjs",
+    "firmware:bundle": "node firmware/tools/bundle.mjs",
+    "firmware:check": "node firmware/tools/bundle.mjs --check",
+    "firmware:compile": "node firmware/tools/compile-avr.mjs"
   },
   "engines": {
     "node": ">=20"

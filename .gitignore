@@ -4,3 +4,5 @@ coverage/
 test-results/
 playwright-report/
 .DS_Store
+firmware/build/
+!firmware/dist/
