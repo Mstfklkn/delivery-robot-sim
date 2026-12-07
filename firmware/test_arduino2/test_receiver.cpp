@@ -180,7 +180,7 @@ TEST(model_heartbeat_timeout_marks_the_link_lost_and_hides_old_values) {
   RxConfig cfg;
   TelemetryModel m(cfg);
   send(m, "S:NAVIGATING_TO_DELIVERY\nD:400,600,80\n", 1000);
-  for (uint32_t t = 1000; t <= 1000 + cfg.linkTimeoutMs; t += 500) {
+  for (uint32_t t = 1000; t <= 1000u + cfg.linkTimeoutMs; t += 500) {
     send(m, "H\n", t);  // heartbeats keep the link up...
     m.tick(t);
   }
