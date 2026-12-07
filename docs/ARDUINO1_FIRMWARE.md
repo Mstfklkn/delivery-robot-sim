@@ -7,7 +7,7 @@ route, ultrasonic obstacle safety, servo-gripper pickup and delivery, a mission 
 and telemetry to Arduino 2. Arduino 2 (LCD) is Phase 7 and is not changed here.
 
 > **Validation status (what has actually been run).**
-> * **Host tests:** 105 C++ tests / 549 checks pass (`npm test`), built with `-Werror` and
+> * **Host tests:** 107 C++ tests / 561 checks pass (`npm test`), built with `-Werror` and
 >   AddressSanitizer + UBSan.
 > * **Static checks:** 12 Vitest checks on the sources and the bundle.
 > * **Uno compile:** the exact Tinkercad file compiles for the ATmega328P, both with the
@@ -426,7 +426,7 @@ the direction `whiteReadsHigh` says. This catches swapped values and a rewired d
 
 ## 8. Test scenarios
 
-**Automated** (`npm test` → host tests: 105 tests, 549 checks; plus 12 static Vitest checks):
+**Automated** (`npm test` → host tests: 107 tests, 561 checks; plus 12 static Vitest checks):
 * **Motor control:**
   * direction mapping, idle output, speed limits / trim / dead band, acceleration limits;
   * zero-crossing with a pause, also when reversing right after an immediate stop;
